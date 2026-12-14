@@ -483,7 +483,7 @@ describe('v0.4.3 Comprehensive Review & Visual QA Hardening', () => {
       expect(readAskArgs({ ui: 123, timeout: 99999999 })).toEqual({
         ui: undefined,
         title: undefined,
-        timeout: 180,
+        timeout: -1,
       })
       expect(warnSpy).toHaveBeenCalledTimes(1)
 

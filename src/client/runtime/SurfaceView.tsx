@@ -36,6 +36,7 @@ import {
 } from '../../shared/redaction.ts'
 import { enrichActionWithSelection, formatActionMessage } from '../action-protocol.ts'
 import { DSH_CLIENT_CATALOGS } from '../catalog/index.ts'
+import { AgySurfaceImages } from './AgySurfaceImages.tsx'
 import {
   type SurfaceActionStatus,
   SurfaceActionStatusContext,
@@ -1002,16 +1003,26 @@ export const SurfaceGroupView = memo(function SurfaceGroupView({
   openWorkspaceFile,
 }: SurfaceGroupViewProps) {
   const dark = useDarkTheme()
-  const storeRef = useRef<SurfaceSessionStore | null>(null)
-  if (storeRef.current === null) {
-    storeRef.current = new SurfaceSessionStore()
-  }
-  const store = storeRef.current
-
   const fingerprint = useMemo(
     () => (streaming || !sessionId ? '' : computeMessagesFingerprint(messages)),
     [messages, streaming, sessionId],
   )
+
+  const storeRef = useRef<SurfaceSessionStore | null>(null)
+  if (storeRef.current === null) {
+    storeRef.current = new SurfaceSessionStore()
+    storeRef.current.reconcile(messages, {
+      streaming,
+      readOnly,
+      readOnlySurfaceIds,
+      sessionId,
+      fingerprint,
+      visibleSurfaceIds,
+      onAction,
+      notify: false,
+    })
+  }
+  const store = storeRef.current
 
   useSurfaceStoreSync(() => {
     store.reconcile(messages, {
@@ -1132,129 +1143,136 @@ export const SurfaceGroupView = memo(function SurfaceGroupView({
   )
 
   return (
-    <section
-      className={cardClasses}
-      data-dsh-a2ui-card=""
-      data-streaming={streaming || undefined}
-      data-readonly={readOnly ? 'true' : 'false'}
-      aria-label={sectionLabel}
-    >
-      {showHeader ? (
-        <header className={css.header}>
-          <span className={css.title}>{title ?? 'A2UI'}</span>
-          <span className={css.headerRight}>
-            {streaming ? (
-              <span className={css.badge}>
-                <DshTextShimmer active={true}>{msg.generating}</DshTextShimmer>
-              </span>
-            ) : null}
-            {!streaming && readOnly ? (
-              <span className={css.badge} data-a2ui-readonly-badge="">
-                {readOnlyLabel ?? msg.readOnlySnapshot}
-              </span>
-            ) : null}
-            {headerRight}
-          </span>
-        </header>
-      ) : null}
-      <SurfaceActionStatusContext.Provider value={store.getActionStatus}>
-        <SurfaceReadOnlyContext.Provider value={Boolean(readOnly)}>
-          <SurfaceValidationContext.Provider value={validationContext}>
-            <FileOpenContext.Provider value={streaming || readOnly ? undefined : openWorkspaceFile}>
-              <MarkdownComponentContext.Provider value={HostMarkdown}>
-                <div
-                  ref={setStackInertRef}
-                  className={`${css.surfaceStack}${readOnly ? ` ${css.surfaceStackReadOnly}` : ''}`}
-                >
-                  {shown.length === 0 ? (
-                    streaming ? (
-                      <div className={css.skeletonWrap} data-a2ui-skeleton="" aria-live="polite">
-                        {SKELETON_KPI_ROW}
-                        {SKELETON_CHART}
-                        <span className={css.skeletonHint}>
-                          <DshTextShimmer active={true}>{msg.buildingSurface}</DshTextShimmer>
-                        </span>
-                      </div>
+    <AgySurfaceImages>
+      <section
+        className={cardClasses}
+        data-dsh-a2ui-card=""
+        data-streaming={streaming || undefined}
+        data-readonly={readOnly ? 'true' : 'false'}
+        aria-label={sectionLabel}
+      >
+        {showHeader ? (
+          <header className={css.header}>
+            <span className={css.title}>{title ?? 'A2UI'}</span>
+            <span className={css.headerRight}>
+              {streaming ? (
+                <span className={css.badge}>
+                  <DshTextShimmer active={true}>{msg.generating}</DshTextShimmer>
+                </span>
+              ) : null}
+              {!streaming && readOnly ? (
+                <span className={css.badge} data-a2ui-readonly-badge="">
+                  {readOnlyLabel ?? msg.readOnlySnapshot}
+                </span>
+              ) : null}
+              {headerRight}
+            </span>
+          </header>
+        ) : null}
+        <SurfaceActionStatusContext.Provider value={store.getActionStatus}>
+          <SurfaceReadOnlyContext.Provider value={Boolean(readOnly)}>
+            <SurfaceValidationContext.Provider value={validationContext}>
+              <FileOpenContext.Provider
+                value={streaming || readOnly ? undefined : openWorkspaceFile}
+              >
+                <MarkdownComponentContext.Provider value={HostMarkdown}>
+                  <div
+                    ref={setStackInertRef}
+                    className={`${css.surfaceStack}${readOnly ? ` ${css.surfaceStackReadOnly}` : ''}`}
+                  >
+                    {shown.length === 0 ? (
+                      streaming ? (
+                        <div className={css.skeletonWrap} data-a2ui-skeleton="" aria-live="polite">
+                          {SKELETON_KPI_ROW}
+                          {SKELETON_CHART}
+                          <span className={css.skeletonHint}>
+                            <DshTextShimmer active={true}>{msg.buildingSurface}</DshTextShimmer>
+                          </span>
+                        </div>
+                      ) : (
+                        <div className={css.skeleton}>{msg.emptySurface}</div>
+                      )
                     ) : (
-                      <div className={css.skeleton}>{msg.emptySurface}</div>
-                    )
-                  ) : (
-                    shown.map((surface) => {
-                      const partialReadOnly =
-                        !readOnly && Boolean(readOnlySurfaceIds?.has(surface.id))
-                      const effectiveReadOnly = Boolean(readOnly || partialReadOnly)
-                      const effectiveOpener =
-                        streaming || effectiveReadOnly ? undefined : openWorkspaceFile
-                      const subTitle = usePerSurfaceTitles
-                        ? (surfaceTitles?.get(surface.id) ?? null)
-                        : null
-                      const showSubHeader = Boolean(
-                        subTitle || (usePerSurfaceTitles && !streaming && partialReadOnly),
-                      )
-                      const itemClasses = [
-                        usePerSurfaceTitles ? css.subSurfaceItem : '',
-                        partialReadOnly ? css.surfaceStackReadOnly : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')
-                      return (
-                        <SurfaceReadOnlyContext.Provider key={surface.id} value={effectiveReadOnly}>
-                          <FileOpenContext.Provider value={effectiveOpener}>
-                            <div
-                              ref={setSubSurfaceInertRef(partialReadOnly)}
-                              className={itemClasses || undefined}
-                              data-surface-id={surface.id}
-                              data-surface-readonly={partialReadOnly ? 'true' : undefined}
-                            >
-                              {showSubHeader ? (
-                                <header
-                                  className={css.subSurfaceHeader}
-                                  data-a2ui-surface-title={surface.id}
-                                >
-                                  {subTitle ? (
-                                    <span className={css.title}>{subTitle}</span>
-                                  ) : (
-                                    <span />
-                                  )}
-                                  {!streaming && partialReadOnly ? (
-                                    <span className={css.badge} data-a2ui-readonly-badge="">
-                                      {readOnlyLabel ?? msg.readOnlySnapshot}
-                                    </span>
-                                  ) : null}
-                                </header>
-                              ) : null}
-                              <SurfaceResetKeyContext.Provider
-                                value={`${storeGeneration}:${streaming ? 1 : 0}`}
+                      shown.map((surface) => {
+                        const partialReadOnly =
+                          !readOnly && Boolean(readOnlySurfaceIds?.has(surface.id))
+                        const effectiveReadOnly = Boolean(readOnly || partialReadOnly)
+                        const effectiveOpener =
+                          streaming || effectiveReadOnly ? undefined : openWorkspaceFile
+                        const subTitle = usePerSurfaceTitles
+                          ? (surfaceTitles?.get(surface.id) ?? null)
+                          : null
+                        const showSubHeader = Boolean(
+                          subTitle || (usePerSurfaceTitles && !streaming && partialReadOnly),
+                        )
+                        const itemClasses = [
+                          usePerSurfaceTitles ? css.subSurfaceItem : '',
+                          partialReadOnly ? css.surfaceStackReadOnly : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')
+                        return (
+                          <SurfaceReadOnlyContext.Provider
+                            key={surface.id}
+                            value={effectiveReadOnly}
+                          >
+                            <FileOpenContext.Provider value={effectiveOpener}>
+                              <div
+                                ref={setSubSurfaceInertRef(partialReadOnly)}
+                                className={itemClasses || undefined}
+                                data-surface-id={surface.id}
+                                data-surface-readonly={partialReadOnly ? 'true' : undefined}
                               >
-                                <ErrorBoundary
-                                  resetKey={`${storeGeneration}:${streaming ? 1 : 0}`}
-                                  label={msg.surfaceRenderFailed(surface.id)}
+                                {showSubHeader ? (
+                                  <header
+                                    className={css.subSurfaceHeader}
+                                    data-a2ui-surface-title={surface.id}
+                                  >
+                                    {subTitle ? (
+                                      <span className={css.title}>{subTitle}</span>
+                                    ) : (
+                                      <span />
+                                    )}
+                                    {!streaming && partialReadOnly ? (
+                                      <span className={css.badge} data-a2ui-readonly-badge="">
+                                        {readOnlyLabel ?? msg.readOnlySnapshot}
+                                      </span>
+                                    ) : null}
+                                  </header>
+                                ) : null}
+                                <SurfaceResetKeyContext.Provider
+                                  value={`${storeGeneration}:${streaming ? 1 : 0}`}
                                 >
-                                  <A2uiSurface surface={surface} />
-                                </ErrorBoundary>
-                              </SurfaceResetKeyContext.Provider>
-                            </div>
-                          </FileOpenContext.Provider>
-                        </SurfaceReadOnlyContext.Provider>
-                      )
-                    })
-                  )}
-                  {streaming && shown.length > 0 ? (
-                    <div
-                      className={css.streamingFoot}
-                      data-a2ui-streaming-foot=""
-                      aria-live="polite"
-                    >
-                      <span className={css.streamingDot} aria-hidden="true" />
-                      <DshTextShimmer active={true}>{msg.streamingSyncing}</DshTextShimmer>
-                    </div>
-                  ) : null}
-                </div>
-              </MarkdownComponentContext.Provider>
-            </FileOpenContext.Provider>
-          </SurfaceValidationContext.Provider>
-        </SurfaceReadOnlyContext.Provider>
-      </SurfaceActionStatusContext.Provider>
-    </section>
+                                  <ErrorBoundary
+                                    resetKey={`${storeGeneration}:${streaming ? 1 : 0}`}
+                                    label={msg.surfaceRenderFailed(surface.id)}
+                                  >
+                                    <A2uiSurface surface={surface} />
+                                  </ErrorBoundary>
+                                </SurfaceResetKeyContext.Provider>
+                              </div>
+                            </FileOpenContext.Provider>
+                          </SurfaceReadOnlyContext.Provider>
+                        )
+                      })
+                    )}
+                    {streaming && shown.length > 0 ? (
+                      <div
+                        className={css.streamingFoot}
+                        data-a2ui-streaming-foot=""
+                        aria-live="polite"
+                      >
+                        <span className={css.streamingDot} aria-hidden="true" />
+                        <DshTextShimmer active={true}>{msg.streamingSyncing}</DshTextShimmer>
+                      </div>
+                    ) : null}
+                  </div>
+                </MarkdownComponentContext.Provider>
+              </FileOpenContext.Provider>
+            </SurfaceValidationContext.Provider>
+          </SurfaceReadOnlyContext.Provider>
+        </SurfaceActionStatusContext.Provider>
+      </section>
+    </AgySurfaceImages>
   )
 })

@@ -976,3 +976,12 @@ export function copyTextToClipboard(text: string, onSuccess?: () => void): void 
       .catch(() => {})
   }
 }
+
+export function useMountedDomBehavior(
+  ref: RefObject<HTMLElement | null>,
+  mount: (el: HTMLElement | null) => (() => void) | undefined,
+): void {
+  const mountRef = useRef(mount)
+  mountRef.current = mount
+  useEffect(() => mountRef.current(ref.current), [ref])
+}

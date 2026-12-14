@@ -423,6 +423,10 @@ export class SurfaceSessions {
     this.defaultEnabled = enabled
   }
 
+  resetState(sessionId: string): void {
+    this.states.delete(sessionId)
+  }
+
   private recordRedactionMessages(
     sessionId: string,
     messages: readonly AgentToRendererMessage[],

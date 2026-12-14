@@ -1,0 +1,7 @@
+# 合并到 ~/.dsh/profiles/<desktop|web>/cordis.patch.yml 的顶层数组
+# （插件自带的 cordis.patch.yml 已内置相同默认项；写入 profile 层可确保显式锁定）
+- id: a2ui
+  name: dsh-genui-a2ui
+  config:
+    defaultEnabled: true
+    askTimeoutDisabled: true

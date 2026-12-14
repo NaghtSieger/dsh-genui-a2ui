@@ -1,16 +1,16 @@
 {
   "name": "dsh-genui-a2ui",
-  "version": "0.5.18",
+  "version": "0.5.18-dec14.1",
   "description": "Google A2UI 1.0 Generative UI plugin for DeepSeek Harness — stream 64 native interactive components, 26 chart types, Mermaid diagrams, 0ms simulators, and approval gates inline in chat.",
   "license": "MIT",
   "author": "Geekhyt",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Geekhyt/dsh-genui-a2ui.git"
+    "url": "git+https://github.com/NaghtSieger/dsh-genui-a2ui.git"
   },
-  "homepage": "https://github.com/Geekhyt/dsh-genui-a2ui#readme",
+  "homepage": "https://github.com/NaghtSieger/dsh-genui-a2ui#readme",
   "bugs": {
-    "url": "https://github.com/Geekhyt/dsh-genui-a2ui/issues"
+    "url": "https://github.com/NaghtSieger/dsh-genui-a2ui/issues"
   },
   "type": "module",
   "main": "lib/index.js",
@@ -35,6 +35,7 @@
     "assets/screenshots/hero-executive-dashboard.png",
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
+    "dsh-config/**",
     "locale/*.json",
     "README.md",
     "LICENSE",

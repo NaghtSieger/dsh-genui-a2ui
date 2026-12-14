@@ -3,10 +3,11 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
-import { createAskTool, PendingAskRegistry } from './host/ask-tool.ts'
+import { enhanceAgyAsk, migrateAgyRender } from './host/agy-compat.ts'
+import { PendingAskRegistry } from './host/ask-tool.ts'
 import { createGenerator, RENDER_TOOL, SurfaceSessions } from './host/generator.ts'
 import { DOMAIN_SKILL_META, SKILL_DOMAINS, type SkillDomain } from './host/prompt-compact.ts'
-import { createRenderTool, isSubagentCall, sessionIdOf, type ToolExec } from './host/render-tool.ts'
+import { isSubagentCall, sessionIdOf, type ToolExec } from './host/render-tool.ts'
 import { A2UI_LIMITS, ANSWER_COMMAND, TIER_COMMAND } from './shared/catalog-schema.ts'
 import { HOST_MESSAGES, resolveHostLocale } from './shared/i18n.ts'
 import type { AskAnswerInput } from './shared/wire-types.ts'
@@ -20,6 +21,7 @@ export const inject: string[] = []
 export interface Config {
   readonly defaultEnabled?: boolean | undefined
   readonly stateFile?: string | null | undefined
+  readonly askTimeoutDisabled?: boolean | undefined
 }
 
 export const Config = z
@@ -35,6 +37,10 @@ export const Config = z
       .describe(
         'Optional JSON file path to persist /a2ui on|off across Host restarts (null disables)',
       ),
+    askTimeoutDisabled: z
+      .boolean()
+      .optional()
+      .describe('Disable automatic timeout on a2ui_ask interactive prompts (default true)'),
   })
   .default({})
 
@@ -208,12 +214,26 @@ export const FAST_PATH_EXAMPLE = [
 export const A2UI_SYSTEM_GUIDANCE = [
   '# Structured Visual Presentation (`a2ui_render` & `a2ui_ask`)',
   '',
-  'Decide whether to render UI by **comprehension gain** and the **information topology of your answer**, NOT by whether the user typed UI words:',
-  '- **Call `a2ui_render` when visual structure or 0ms interaction helps the user understand faster than prose**: (1) parallel metrics/KPIs, SLO rings/strips, or entity summaries that need side-by-side scanning; (2) trends, distributions, combos, hierarchies, flows, shares (`Chart`, 26 kinds), or 0ms Chart ↔ Table cross-filtering (`Chart(..., selected=$/sel)` + `Table(..., filterField, filterValue=$/sel)` + conditional `sum`/`avg`/`count`); (3) multi-option trade-offs, matrices, boards, citations, trees, or filterable/sortable tables; (4) service topologies, diffs, logs, timelines, schedules, terminals, API contracts, checklists, or risk gates; (5) interactive calculators/simulators with 0ms reactive math. Use `placement="dock"` for persistent cross-turn trackers (`update=true`), or `a2ui_ask` to pause for user input.',
-  '- **In-chat first**: Unless the user explicitly asks to save a standalone `.html` file on disk, render calculators, simulators, and cross-filtered dashboards directly in the chat answer via `a2ui_render` (default `placement="answer"`, NOT `placement="inline"`) instead of writing standalone HTML files.',
-  '- **Stay in Markdown** for single facts, short advice/summaries, pure conceptual explanations, prose/translation, or standalone code snippets (NEVER wrap a short prose answer or a lone `Code(...)` in a decorative card that adds no comprehension gain).',
-  '- **Density & layout discipline**: Avoid repeating the same series in both a full chart and an expanded raw table unless the table adds search, cross-filtering, or extra fields; keep `Callout`, `Code`, `LogViewer`, and >=5-column `Comparison`/`Matrix` full-width or grouped in `Tabs` (never squeezed into narrow side-by-side splits). Prefer `EntityHeader(..., actionLabel, action)` over pairing `EntityHeader` + `Button` in a `Row`.',
-  '- **After `a2ui_render` succeeds**: reply with 1–3 concise takeaway sentences without restating card data. NEVER inspect `dsh-genui-a2ui`, `app.asar`, or `~/.dsh` for grammar; call the tool directly and Repair any compile rejection silently without mentioning errors or retries. State visibly when figures are illustrative; never fabricate live state.',
+  'Decide by **comprehension gain** and the **information topology of your answer**, NOT by whether the user typed UI words. 当 `a2ui_render`/`a2ui_ask` 开启时，**除极简短答外默认优先用与信息形态匹配的 A2UI 卡片呈现**，配合大白话，少用文字墙（用户指定格式优先）。',
+  '',
+  '1. **触发门禁（极窄纯文本豁免 + 防文字墙必触发）**：',
+  '   - **仅 3 类直接用 Markdown**：① 约 ≤5 行且无对比/多维数据的简短直答或闲聊确认；② 单点查值（单个 ID、路径、命令）；③ 用户明确要可复制原文或独立代码（禁仅包一层 `Code(...)`）。',
+  '   - **满足任一必调 A2UI**：① 需用户决策/审批/勾选或确认落盘（`/plan`、风险门禁、选档）→ **`a2ui_ask`**；② 多方案对比/权衡（禁画 Markdown 对比表）→ `Comparison`/`Matrix`；③ ≥2 组真实量化指标、趋势分布、排障链路、0ms 图表↔表格交叉筛选（`Chart(..., selected=$/sel)` + `Table(..., filterField, filterValue=$/sel)`）或 0ms `Slider+calc()` 测算；④ 强结构可视化或 >600 字结构化分析/收尾汇报。',
+  '   - **混合内容从高 & 对话内优先**：兼含“原因分析 + 对比/数据/决策”时整体走 A2UI；除非明确要 `.html` 文件，计算器/看板一律走 `a2ui_render`（default `placement="answer"`）；无实时数据时仅用已证实数据/公开基准并显式标注口径，严禁编造。',
+  '',
+  '2. **Density & layout discipline & 反模式红线**：',
+  '   - **`Stat` 仅放真实数值/比率/时长/公式**（禁放状态词/名称 → 改用 `EntityHeader`/`KeyValue`/`Badge`/`Callout`）。Prefer `EntityHeader(..., actionLabel, action)` over pairing `EntityHeader` + `Button` in a `Row`.',
+  '   - **`Table` 仅放同构纯标量短记录（单格 ≤30 字，禁嵌 `Badge`/`Button`）**，用静态 `columns[].format`；禁塞长说明或配置改动（改用 `Accordion`/`KeyValue`/`Timeline`/`DiffView`）。Avoid repeating full chart data in an expanded raw table unless it adds search/cross-filtering.',
+  '   - **确认边界**：纯只读问答/已完成交付禁末尾硬塞空泛「下一步做什么？」`CheckCard`；**给出具体可执行方案并询问确认落盘/选档时**，严禁纯文本让用户手打确认，必须用 **`a2ui_ask`**（单门禁 `ApprovalCard`/`Checklist`，多选 `CheckCard(..., multiple=true)` 不传 `action` + 提交按钮）。',
+  '   - **精炼与轻量化**：单卡保持 1～2 个互补视图，**禁止**因内容长或多 Tab 擅自传 `placement="dock"`；禁在单卡嵌多张大尺寸未压缩 PNG base64（大图直接用 Markdown 展示）。',
+  '',
+  '3. **信息形态 → 首选组件**：',
+  '   - 实体/规格：`EntityHeader` · `KeyValue(items, columns=2)` | 对比/矩阵：`Comparison` · `Matrix`',
+  '   - 趋势/分布/测算：`Chart(kind, ...)`（26 类勿只用 `bar`）· `Slider`+`calc()` | 健康度：`MetricRing(tone="auto", higherIsBetter=...)` · `Tracker`',
+  '   - 时间线/步骤：`Timeline` · `Steps` | 拓扑/树：`Mermaid` · `ServiceGraph` · `FileTree` · `Tree`',
+  '   - 代码/Diff/日志：`DiffView` · `Code` · `LogViewer` | 折叠/出处：`Accordion` · `SourceList` | 门禁/回执：`ApprovalCard` · `Checklist` · `Result`',
+  '',
+  '4. **落位与铁律**：`a2ui_render` 默认 default `placement="answer"`；`placement="dock"` 仅用户显式要求固定工作台时使用；`a2ui_*` 须为本轮最后一次工具调用，卡片成功后正文仅 1～2 句核心结论（不复述卡片内容）。NEVER inspect `dsh-genui-a2ui`, `app.asar`, or `~/.dsh` for grammar; Repair any compile rejection silently without mentioning errors or retries.',
   '',
   '## Fast-Path A2UI Express Micro-Grammar (1-step `a2ui_render`)',
   'Pass raw A2UI Express in `ui` (NO `<a2ui>` tags or fences). Start with `surface("snake_id")` (`update=true` to patch) and assign `root`:',
@@ -341,6 +361,7 @@ ${GOLDEN_VALIDATED_FORM_EXAMPLE}
 export function apply(ctx: Context, config: Config = {}): void {
   const stateFile = resolveDefaultStateFile(config.stateFile)
   const initialEnabled = config.defaultEnabled ?? readPersistedEnabled(stateFile) ?? true
+  const askTimeoutDisabled = config.askTimeoutDisabled !== false
   const sessions = new SurfaceSessions(createGenerator(), initialEnabled)
   const asks = new PendingAskRegistry()
   const fullCompactSkillContent = SKILL_PREAMBLE + sessions.promptSnippet()
@@ -357,11 +378,14 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.inject(['tools'], (toolsCtx) => {
     const tools = (toolsCtx as unknown as { tools: ToolsService }).tools
     toolsCtx.effect(
-      () => tools.register(createRenderTool(sessions), { when: isEnabledForStep }),
+      () => tools.register(migrateAgyRender(sessions), { when: isEnabledForStep }),
       'dsh-genui-a2ui: a2ui_render tool',
     )
     toolsCtx.effect(
-      () => tools.register(createAskTool(sessions, asks), { when: isEnabledForStep }),
+      () =>
+        tools.register(enhanceAgyAsk(sessions, asks, askTimeoutDisabled), {
+          when: isEnabledForStep,
+        }),
       'dsh-genui-a2ui: a2ui_ask tool',
     )
   })
