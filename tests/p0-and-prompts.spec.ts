@@ -96,7 +96,7 @@ describe('Prompt optimizations & cross-restart update=true hydration', () => {
     expect(SKILL_DESCRIPTION.length).toBeLessThan(400)
     expect(SKILL_DESCRIPTION).toContain('only load when a2ui_render or a2ui_ask is available')
     expect(SKILL_PREAMBLE).toContain('ask_user_question')
-    expect(A2UI_SYSTEM_GUIDANCE).toContain('information topology of your answer')
+    expect(A2UI_SYSTEM_GUIDANCE).toContain('A2UI 视觉交互规范')
   })
 
   it('injects systemPrompt section when ON and emits 0 tokens when OFF, restricted, or in subagent', () => {

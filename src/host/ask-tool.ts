@@ -15,7 +15,7 @@ import {
 
 export type { AskAnswerInput, AskMeta }
 
-export const DEFAULT_ASK_TIMEOUT_SECONDS = 180
+export const DEFAULT_ASK_TIMEOUT_SECONDS = -1
 const MAX_TIMEOUT_SECONDS = 2_147_483
 const MAX_ANSWER_STR_LEN = 32_000
 const MAX_ANSWER_ARRAY_LEN = 200
@@ -405,15 +405,15 @@ const ASK_PARAMETERS = {
     ui: {
       type: 'string',
       description:
-        'The A2UI Express program presenting the interactive form/wizard. MUST include at least one Button(..., action=Event("...", {...})) so the user can submit their answer.',
+        'A2UI Express decision/approval/form card with clickable Event(...) controls (Button/ApprovalCard/CheckCard/Comparison).',
     },
     title: {
       type: 'string',
-      description: 'Short prompt title shown in the interactive ask header.',
+      description: 'Short ask header title.',
     },
     timeout: {
       type: 'integer',
-      description: `Seconds to wait for the user's submission before returning timed_out (default ${DEFAULT_ASK_TIMEOUT_SECONDS}; use -1 to wait indefinitely).`,
+      description: 'Optional wait timeout seconds (disabled by default; waits indefinitely).',
     },
   },
   required: ['ui'],
@@ -474,15 +474,15 @@ export function readAskArgs(args: unknown): {
   }
 }
 
-export function createAskTool(sessions: SurfaceSessions, asks: PendingAskRegistry) {
+export function createAskTool(
+  sessions: SurfaceSessions,
+  asks: PendingAskRegistry,
+  disableTimeout = true,
+) {
   return {
     name: ASK_TOOL,
-    description: [
-      'Present a rich interactive A2UI form, configurator, or diff-approval card (`DiffView`, `FileTree`, `Callout`, `KeyValue`, `Slider`, `ChoicePicker`, `CheckBox`, `TextField`, `DateTimeInput`, `Button`) and pause the current turn until the user submits a Button `Event(...)` or skips.',
-      'Load the `a2ui` skill first for form input, check-rule, and `Event(...)` signatures if not yet loaded in this session.',
-      'Prefer this over plain-text question tools when collecting multiple typed parameters or reviewing structured diffs/configs; for a single simple text choice, use `ask_user_question` if available.',
-      'Returns `{ status, action, userMessage, context, dataModels }` directly in the same turn. Never ask for passwords, API keys, or secrets.',
-    ].join(' '),
+    description:
+      'Render a clickable A2UI decision, approval gate, checklist, comparison, or parameter form and pause until the user submits or skips. Use ApprovalCard/Checklist for risk gates, CheckCard(multiple=true)+Button for scopes, or ChoicePicker/Comparison(action)/Slider for choices. Required whenever proposing concrete config/code changes needing confirmation or tier selection (never ask in plain text). Never ask for secrets.',
     parameters: ASK_PARAMETERS,
     output: {
       schema: { type: 'object' },
@@ -600,7 +600,7 @@ export function createAskTool(sessions: SurfaceSessions, asks: PendingAskRegistr
         sessionId: sid,
         callId,
         defaultSurfaceId: surfaceIds[0] ?? 'default',
-        timeoutSeconds: timeout,
+        timeoutSeconds: disableTimeout ? -1 : timeout,
         signal: exec?.signal,
         obscuredPointers,
         obscuredContextPointers,

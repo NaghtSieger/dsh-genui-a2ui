@@ -1,8 +1,30 @@
 # dsh-genui-a2ui
 
-**简体中文** | [English](./README.en.md) | [开发与架构文档](./docs/DEVELOPMENT.zh-CN.md)
+**简体中文** | [English](./README.en.md) | [开发与架构文档](./docs/DEVELOPMENT.zh-CN.md) | [DSH 配套配置 (`dsh-config/`)](./dsh-config/README.md)
 
 [![CI](https://github.com/Geekhyt/dsh-genui-a2ui/actions/workflows/ci.yml/badge.svg)](https://github.com/Geekhyt/dsh-genui-a2ui/actions/workflows/ci.yml) [![npm version](https://img.shields.io/npm/v/dsh-genui-a2ui.svg)](https://www.npmjs.com/package/dsh-genui-a2ui) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE) [![Protocol: A2UI 1.0](https://img.shields.io/badge/Protocol-A2UI%201.0-10b981.svg)](https://github.com/google/A2UI) [![DSH: >= 0.2.0](https://img.shields.io/badge/DeepSeek%20Harness-%3E%3D%200.2.0-4f46e5.svg)](./package.json)
+
+> **当前发行版 (`0.5.0-dec14.5`) 说明**
+> 本仓库基于上游 [`Geekhyt/dsh-genui-a2ui@v0.5.0`](https://github.com/Geekhyt/dsh-genui-a2ui)（MIT License），完整集成实际日常使用的 **AGY 视觉交互规范、自动语法修复、确认卡永不超时、PTC 子调用内联渲染、图片灯箱放大对比** 以及配套的 **DSH 上下文与 profile 配置（`dsh-config/`）**，拉取即可 1:1 复现。
+>
+> ### 相对上游 `v0.5.0` 的全部增强
+> 1. **确认卡默认不超时 (`askTimeoutDisabled: true`)**：`a2ui_ask` 审批/决策卡默认无限期等待用户点击，避免思考或离开时自动超时失败（可通过 `cordis.patch.yml` 配置开关）。
+> 2. **AGY 全量视觉交互规范与工具契约**：内置极窄纯文本豁免、混合内容从高、反模式红线（`Stat` 仅放数值 / `Table` 仅放短标量 / 确认边界强制 `a2ui_ask`）、`placement="dock"` 显式请求约束及信息形态→组件路由表，并在 `dsh-config/AGENTS.a2ui.md` 同步提供用户级上下文规则。
+> 3. **Express 自动容错与重复 `surfaceId` 自愈**：编译前自动修正 LLM 常见语法笔误（`Accordion` `content/body/text` → `child: Text(...)`、`Tabs` `label` → `title`、`Stat` 剥离 `tone` 与 `trend="flat"` → `"neutral"`、`Callout` `tone="default"|"neutral"|"error"` → `"info"|"danger"`）；遇到重复 `surfaceId` 时自动重置会话状态重试。
+> 4. **卡片质量自检提示 (`inspectCardQuality`) + AGY Dock 导入**：渲染后自动检测非数值 `Stat`、超长 `Table` 单元格、过重多 Tab 内联卡并回传 `[a2ui-hint]`；支持 `placement="dock"` + `ui="restore-agy:<json>"` 安全导入 AGY Dock 快照。
+> 5. **`MetricRing` 支持 `higherIsBetter`**：`tone="auto"` 时可区分“越高越好”（如成功率/SLO，`≥88%` 绿、`≥70%` 黄、以下红）与“越低越好”（如内存/延迟）。
+> 6. **图片大图灯箱与 `ImageCompare` 放大对比**：点击卡片图片全屏 `<dialog>` 预览（滚轮/按钮缩放、拖拽平移、双击复位），并为 `ImageCompare` 自动叠加「放大对比」按钮。
+> 7. **PTC 子调用卡片投影 (`tool/ptc-dispatch`)**：在程序化工具调用（PTC）中触发的 `a2ui_render` 卡片也能正常在对话流内联渲染。
+>
+> ### 一键安装与同步 DSH 配置（推荐先 `web` 后 `desktop`）
+> ```bash
+> git clone https://github.com/NaghtSieger/dsh-genui-a2ui.git
+> cd dsh-genui-a2ui
+> bash dsh-config/install-dsh-a2ui.sh --profile web --sync-agents
+> # 验证 dsh web 正常后，再部署到 desktop：
+> bash dsh-config/install-dsh-a2ui.sh --profile desktop --sync-agents
+> ```
+> 全部配套配置文件及手动安装说明见 **[`dsh-config/README.md`](./dsh-config/README.md)**。
 
 **别只靠文字聊天，让 AI 直接用界面与你沟通。**
 

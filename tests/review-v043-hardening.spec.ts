@@ -139,13 +139,13 @@ describe('v0.4.3 Comprehensive Review & Visual QA Hardening', () => {
     const compacted = compactPromptSnippet(new SurfaceSessions().rawPromptSnippet())
     expect(compacted).toContain('pluralize(value, zero?, one?, two?, few?, many?, other)')
     expect(A2UI_SYSTEM_GUIDANCE).toContain(
-      'Stat(label, value, delta?, trend?="up"|"down"|"neutral", spark?, caption?)',
+      'Stat(label, value, delta?, trend?, spark?, caption?, weight?)',
     )
     expect(A2UI_SYSTEM_GUIDANCE).toContain(
       'KeyValue(items, title?, columns?=2, bordered?=false, copyable?=false)',
     )
     expect(A2UI_SYSTEM_GUIDANCE).toContain(
-      'DiffView(before?, after?, title?, filePath?, line?, language?, mode?="unified"|"split", files?, annotations?)',
+      'DiffView(before?, after?, title?, language?, mode?="unified"|"split", files?)',
     )
   })
 
@@ -484,7 +484,7 @@ describe('v0.4.3 Comprehensive Review & Visual QA Hardening', () => {
       expect(readAskArgs({ ui: 123, timeout: 99999999 })).toEqual({
         ui: undefined,
         title: undefined,
-        timeout: 180,
+        timeout: -1,
       })
       expect(warnSpy).toHaveBeenCalledTimes(1)
 

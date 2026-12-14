@@ -844,6 +844,7 @@ export const DshMetricRingImpl = defineComponent<{
   sublabel?: unknown
   tone?: 'brand' | 'success' | 'warning' | 'danger' | 'auto'
   size?: number
+  higherIsBetter?: boolean
   weight?: number
 }>(MetricRingApi, function DshMetricRing({ props }) {
   const label = props.label !== undefined && props.label !== null ? String(props.label) : ''
@@ -863,8 +864,9 @@ export const DshMetricRingImpl = defineComponent<{
         size: props.size,
         tone: props.tone,
         unit,
+        higherIsBetter: props.higherIsBetter,
       }),
-    [props.value, props.max, props.size, props.tone, unit],
+    [props.value, props.max, props.size, props.tone, unit, props.higherIsBetter],
   )
   const center = geom.size / 2
 

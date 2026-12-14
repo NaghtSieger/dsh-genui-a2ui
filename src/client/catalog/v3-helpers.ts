@@ -452,6 +452,7 @@ export function computeMetricRingGeometry(params: {
   readonly size?: number | undefined
   readonly tone?: 'brand' | 'success' | 'warning' | 'danger' | 'auto' | undefined
   readonly unit?: string | undefined
+  readonly higherIsBetter?: boolean | undefined
 }): MetricRingGeometry {
   const num = Number(params.value)
   const safeVal = Number.isFinite(num) ? num : 0
@@ -510,7 +511,17 @@ export function computeMetricRingGeometry(params: {
   if (!params.tone || params.tone === 'brand') {
     resolvedTone = 'brand'
   } else if (params.tone === 'auto') {
-    resolvedTone = clampedRatio >= 0.88 ? 'danger' : clampedRatio >= 0.7 ? 'warning' : 'success'
+    resolvedTone = params.higherIsBetter
+      ? clampedRatio >= 0.88
+        ? 'success'
+        : clampedRatio >= 0.7
+          ? 'warning'
+          : 'danger'
+      : clampedRatio >= 0.88
+        ? 'danger'
+        : clampedRatio >= 0.7
+          ? 'warning'
+          : 'success'
   } else {
     resolvedTone = params.tone
   }

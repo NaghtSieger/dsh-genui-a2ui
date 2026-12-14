@@ -1,0 +1,12 @@
+{
+  "dependencies": {
+    "dsh-genui-a2ui": "file:~/.dsh/plugin-packages/dsh-genui-a2ui-0.5.0-dec14.5.tgz"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "dsh-genui-a2ui"
+      ]
+    }
+  }
+}

@@ -332,7 +332,7 @@ describe('E2E audit fixes (Items 2–5): Callout/CheckBox layout, Modal & readOn
     const sessions = new SurfaceSessions(createGenerator())
     const snippet = sessions.promptSnippet()
 
-    expect(A2UI_SYSTEM_GUIDANCE).toContain('NEVER nest `Badge`/`Button` inside `rows`')
+    expect(A2UI_SYSTEM_GUIDANCE).toContain('禁嵌 `Badge`/`Button`')
     expect(SKILL_PREAMBLE).toContain('`Table` cells are plain scalar text only')
     expect(snippet).toContain(
       'nested A2UI components such as Badge or Button are NOT supported inside Table cells',

@@ -356,6 +356,10 @@ export class SurfaceSessions {
     this.defaultEnabled = enabled
   }
 
+  resetState(sessionId: string): void {
+    this.states.delete(sessionId)
+  }
+
   rawPromptSnippet(): string {
     return this.generator.createProcessor(CAPABILITIES).promptSnippet
   }

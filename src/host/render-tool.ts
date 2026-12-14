@@ -12,6 +12,7 @@ export interface RenderValue {
   readonly placement: SurfacePlacement
   readonly surfaceIds: string[]
   readonly messages: AgentToRendererMessage[]
+  readonly qualityHint?: string | undefined
 }
 
 export interface ToolExec {
@@ -35,17 +36,17 @@ const PARAMETERS = {
     ui: {
       type: 'string',
       description:
-        'Raw A2UI Express program starting with surface("id") and assigning root = ... (no <a2ui> tags, no markdown fences). Use the Fast-Path signatures directly for display cards, or load the a2ui skill first for interactive forms and functions.',
+        'Raw A2UI Express starting with surface("id") and root = ... (no tags or fences).',
     },
     title: {
       type: 'string',
-      description: 'Short title shown on the tool row and card header.',
+      description: 'Short card header title.',
     },
     placement: {
       type: 'string',
       enum: ['answer', 'inline', 'dock'],
       description:
-        'Where to place the surface: "answer" (default, permanent card below your reply), "inline" (inside the tool row only), or "dock" (persistent workspace panel above the chat composer across turns; update in place via update=true).',
+        '"answer" (default inline card), "inline" (tool row), or "dock" (only when user explicitly requests workspace).',
     },
   },
   required: ['ui'],
@@ -176,25 +177,11 @@ export function isSubagentCall(exec: ToolExec | undefined): boolean {
   return false
 }
 
-function describePlacement(placement: SurfacePlacement): string {
-  switch (placement) {
-    case 'dock':
-      return 'pinned in the persistent workspace dock above the chat input'
-    case 'inline':
-      return 'shown inline in the tool stream'
-    case 'answer':
-      return 'shown below your answer'
-  }
-}
-
 export function createRenderTool(sessions: SurfaceSessions) {
   return {
     name: RENDER_TOOL,
-    description: [
-      'Render a structured interactive A2UI visual card (`Stat`, `KeyValue`, `Chart`, `Mermaid`, `Table`, `Tabs`, `Accordion`, `Steps`, `DiffView`, `FileTree`, `JsonTree`, `Callout`, `Progress`, `Code`, or interactive controls) whenever your answer contains >=3 parallel metrics/ranges/specs, trends/flows/distributions, architecture/sequence diagrams, multi-item comparisons, staged workflows, workspace trees, JSON payloads, or diffs — even when the user asked a short factual query without requesting a UI.',
-      'For standard display cards, call `a2ui_render` directly in 1 step using the Fast-Path Express grammar; load the `a2ui` skill first only when using form inputs, validation checks, reactive functions, or `Event(...)` actions.',
-      'Use `placement="dock"` to pin a persistent live workspace bar across turns (`update=true`), or `a2ui_ask` when you must pause and wait for structured user input.',
-    ].join(' '),
+    description:
+      'Render an inline A2UI 1.0 card (placement="answer" default; "dock" only on explicit request) whenever structured visuals beat prose: comparisons, >=2 metrics/trends/diagnostics, topologies/Mermaid, diffs/logs, 0ms calc(), or >600-char analysis (skip only <=5-line answers, single lookups, copy-paste text). Match widget to shape: KeyValue/EntityHeader, Comparison/Matrix, Timeline/Steps, DiffView/Code/LogViewer, ServiceGraph/FileTree/Tree, MetricRing/Tracker/26-kind Chart, Accordion/SourceList, Slider+calc(), short-cell Table (<=30c).',
     parameters: PARAMETERS,
     output: {
       schema: { type: 'object' },
@@ -203,7 +190,7 @@ export function createRenderTool(sessions: SurfaceSessions) {
         return [
           {
             type: 'text',
-            text: `UI rendered (surfaces: ${ids}, placement: ${value.placement}). The user sees it ${describePlacement(value.placement)}; do not restate it.`,
+            text: `UI rendered (surfaces: ${ids}, placement: ${value.placement}). Reply in 1-2 concise sentences summarizing the key takeaway without repeating card details.${value.qualityHint ?? ''}`,
           },
         ]
       },

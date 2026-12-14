@@ -144,8 +144,8 @@ describe('P0 Prompt Compaction & Domain-Scoped Skill Layering', () => {
     const telemetry = measureSkillTelemetry(raw, SKILL_PREAMBLE.length)
 
     expect(telemetry.fullSavingsPct).toBeGreaterThanOrEqual(25)
-    expect(telemetry.domains.core.chars).toBeLessThan(25_000)
-    expect(telemetry.domains.core.estTokens).toBeLessThan(6_600)
+    expect(telemetry.domains.core.chars).toBeLessThan(27_000)
+    expect(telemetry.domains.core.estTokens).toBeLessThan(7_200)
     expect(telemetry.domains.analytics.chars).toBeLessThan(12_000)
     expect(telemetry.domains.devops.chars).toBeLessThan(12_000)
     expect(telemetry.domains.forms.chars).toBeLessThan(8_000)

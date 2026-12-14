@@ -80,7 +80,7 @@ describe('a2ui_render host tool', () => {
     const tool = createRenderTool(sessions)
     expect(tool.description).toContain('Mermaid')
     expect(tool.description).toContain('Accordion')
-    expect(tool.description).toContain('JsonTree')
+    expect(tool.description).toContain('ServiceGraph')
     expect(tool.description).toContain('FileTree')
 
     await expect(

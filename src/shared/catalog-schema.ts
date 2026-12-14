@@ -919,6 +919,12 @@ export const MetricRingApi = {
           .default(88)
           .describe('SVG ring diameter in pixels (default 88).')
           .optional(),
+        higherIsBetter: z
+          .boolean()
+          .describe(
+            'With auto tone, high attainment is good: >=88% success, >=70% warning, otherwise danger.',
+          )
+          .optional(),
         weight: WeightSchema.optional(),
       })
       .describe(

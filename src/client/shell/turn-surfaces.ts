@@ -112,11 +112,36 @@ function turnNumberOf(match: EventMatch | undefined): number {
   return typeof fromData === 'number' ? fromData : 0
 }
 
+function ptcRenderId(event: ConversationEvent): string | null {
+  const data = event.data
+  return event.type === 'tool/ptc-dispatch' &&
+    data?.name === RENDER_TOOL &&
+    data.isError !== true &&
+    isRecord(data.meta) &&
+    data.meta.kind === 'dsh-a2ui' &&
+    typeof data.subCallId === 'string' &&
+    data.subCallId !== ''
+    ? data.subCallId
+    : null
+}
+
 function extractSettledFromResult(
   match: EventMatch,
   requireExplicitKind: boolean,
 ): SettledA2uiCall | undefined {
-  const event = match.event
+  let event = match.event
+  if (event.type === 'tool/ptc-dispatch') {
+    const callId = ptcRenderId(event)
+    if (callId === null) return undefined
+    event = {
+      ...event,
+      type: 'tool/result',
+      data: {
+        meta: event.data?.meta,
+        message: { source: { callId } },
+      },
+    }
+  }
   if (event.type !== 'tool/result') return undefined
   if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') return undefined
   const data = event.data
@@ -145,6 +170,10 @@ export const a2uiSurfaceNodeDefinition = {
   kind: A2UI_SURFACE_NODE_KIND,
   target: 'chat',
   match: (event: ConversationEvent) => {
+    if (event.type === 'tool/ptc-dispatch') {
+      const id = ptcRenderId(event)
+      return id === null ? null : { id, role: 'start' as const }
+    }
     const data = event.data
     if (!isRecord(data)) return null
     if (

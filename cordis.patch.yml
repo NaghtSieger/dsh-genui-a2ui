@@ -3,4 +3,6 @@
 - insert:
     - id: a2ui
       name: dsh-genui-a2ui
-      config: {}
+      config:
+        defaultEnabled: true
+        askTimeoutDisabled: true

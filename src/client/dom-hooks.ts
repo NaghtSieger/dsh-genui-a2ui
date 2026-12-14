@@ -707,3 +707,12 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>): number {
 
   return width
 }
+
+export function useMountedDomBehavior(
+  ref: RefObject<HTMLElement | null>,
+  mount: (el: HTMLElement | null) => (() => void) | undefined,
+): void {
+  const mountRef = useRef(mount)
+  mountRef.current = mount
+  useEffect(() => mountRef.current(ref.current), [ref])
+}

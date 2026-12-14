@@ -12,6 +12,7 @@ import { useShellMessages } from '../i18n.ts'
 import css from '../SurfaceView.module.css'
 import type { SurfaceGroupViewProps } from '../runtime/SurfaceView.tsx'
 import type { StreamingCompileSnapshot, StreamingExpressSession } from '../runtime/streaming.ts'
+import { AgySurfaceImages } from './AgySurfaceImages.tsx'
 
 const SKELETON_BLOCK = <div className={css.skeletonBlock} />
 
@@ -84,5 +85,9 @@ export const LazySurfaceGroupView = memo(function LazySurfaceGroupView(
     )
   }
   const Impl = runtimeState.chunk.SurfaceGroupView
-  return <Impl {...props} />
+  return (
+    <AgySurfaceImages>
+      <Impl {...props} />
+    </AgySurfaceImages>
+  )
 })

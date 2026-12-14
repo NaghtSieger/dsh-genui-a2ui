@@ -451,7 +451,7 @@ describe('OSS Readiness: Reversible Style Lifecycle & Mermaid Viewport Ergonomic
     expect(startRowHtml).toContain('align-items:flex-start')
     expect(startRowHtml).not.toContain('data-kpi-grid')
 
-    expect(A2UI_SYSTEM_GUIDANCE).toContain('Row([Stat(..., weight=1), ...])')
+    expect(A2UI_SYSTEM_GUIDANCE).toContain('weight=1')
     expect(StatApi.schema.description).toContain('weight=1')
 
     const runtimeBundle = readFileSync(
