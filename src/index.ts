@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { enhanceAgyAsk, migrateAgyRender } from './host/agy-compat.ts'
+import { a2uiAskProjectionDefinition } from './host/ask-projection.ts'
 import { PendingAskRegistry } from './host/ask-tool.ts'
 import { createGenerator, RENDER_TOOL, SurfaceSessions } from './host/generator.ts'
 import { DOMAIN_SKILL_META, SKILL_DOMAINS, type SkillDomain } from './host/prompt-compact.ts'
@@ -611,6 +612,18 @@ export function apply(ctx: Context, config: Config = {}): void {
       'dsh-genui-a2ui: /a2ui-answer command',
     )
   })
+
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['sessionProjections'], (projCtx) => {
+      const projections = (
+        projCtx as unknown as {
+          sessionProjections?: { register?(def: unknown): Promise<unknown> | unknown }
+        }
+      ).sessionProjections
+      if (projections === undefined || typeof projections.register !== 'function') return
+      void Promise.resolve(projections.register(a2uiAskProjectionDefinition)).catch(() => {})
+    })
+  }
 
   if (typeof ctx.effect === 'function') {
     ctx.effect(

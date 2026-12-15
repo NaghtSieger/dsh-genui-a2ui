@@ -32,6 +32,11 @@ import {
 import type { SurfaceActionCallback } from './runtime/SurfaceView.tsx'
 import { mountPluginCssSheets, unmountPluginCssSheets } from './style-lifecycle.ts'
 import { A2uiTierControl } from './shell/TierControl.tsx'
+import {
+  installPendingAskSync,
+  type SessionListSnapshotLike,
+  type UiSessionPendingLike,
+} from './shell/pending-ask-sync.ts'
 import { A2uiToolView, type ChatExternalStore } from './shell/ToolView.tsx'
 import { A2uiTurnTailView } from './shell/TurnTailView.tsx'
 import {
@@ -90,9 +95,8 @@ interface SessionsService {
   binding?(sessionId: string): SessionBindingLike | undefined
   scope?(sessionId: string): { get?(name: string): unknown } | undefined
   readonly list?: {
-    getSnapshot?():
-      | { readonly byId?: Record<string, { readonly cwd?: string | undefined }> }
-      | undefined
+    getSnapshot?(): SessionListSnapshotLike | undefined
+    subscribe?(listener: () => void): () => void
   }
 }
 
@@ -227,6 +231,24 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
           sidebarRightSvc = undefined
         },
         'dsh-genui-a2ui: sidebarRight ref',
+      )
+    })
+    ctx.inject(['uiSession'], (uiSessionCtx) => {
+      const uiSession = (uiSessionCtx as unknown as { uiSession?: UiSessionPendingLike }).uiSession
+      if (uiSession === undefined || typeof uiSession.registerPendingInteraction !== 'function') {
+        return
+      }
+      const publish = uiSession.registerPendingInteraction(() => -1)
+      uiSessionCtx.effect(
+        () =>
+          installPendingAskSync(
+            {
+              sessions: host.sessions,
+              resolveChatStore: (sessionId) => resolveChatStore(host, sessionId),
+            },
+            publish,
+          ),
+        'dsh-genui-a2ui: pending ask sidebar indicator',
       )
     })
   }
