@@ -1,5 +1,6 @@
 import { type AgentToRendererMessage, ExpressParser } from '@a2ui/agent'
 import { collectMessageSurfaceIds, getMessagePayloads } from '../../shared/a2ui-message.ts'
+import { normalizeAgyExpress } from '../../shared/agy-express-normalize.ts'
 import { dshSchemaCatalog } from '../../shared/catalog-schema.ts'
 import { A2UI_LIMITS } from '../../shared/constants.ts'
 import {
@@ -237,7 +238,7 @@ export class StreamingExpressSession {
     }
     let clean: string
     if (final) {
-      clean = preprocessExpressProgram(rawClean)
+      clean = preprocessExpressProgram(normalizeAgyExpress(rawClean))
     } else {
       const lastNl = rawClean.lastIndexOf('\n')
       if (lastNl >= 0) {
@@ -246,7 +247,7 @@ export class StreamingExpressSession {
         if (prefix === this.lastPreprocessedPrefixRaw && this.lastPreprocessedPrefixOut !== '') {
           processedPrefix = this.lastPreprocessedPrefixOut
         } else {
-          processedPrefix = preprocessExpressProgram(prefix)
+          processedPrefix = preprocessExpressProgram(normalizeAgyExpress(prefix))
           this.lastPreprocessedPrefixRaw = prefix
           this.lastPreprocessedPrefixOut = processedPrefix
         }

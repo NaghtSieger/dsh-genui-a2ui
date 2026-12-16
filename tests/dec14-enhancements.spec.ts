@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { computeMetricRingGeometry } from '../src/client/catalog/v3-helpers.ts'
+import { StreamingExpressSession } from '../src/client/runtime/streaming.ts'
 import { a2uiSurfaceNodeDefinition } from '../src/client/shell/turn-surfaces.ts'
 import {
   enhanceAgyAsk,
@@ -9,7 +10,9 @@ import {
 } from '../src/host/agy-compat.ts'
 import { PendingAskRegistry, readAskArgs } from '../src/host/ask-tool.ts'
 import { createGenerator, SurfaceSessions } from '../src/host/generator.ts'
+import { sessionIdOf } from '../src/host/render-tool.ts'
 import { Config } from '../src/index.ts'
+import { computeAskUiToken } from '../src/shared/a2ui-message.ts'
 
 describe('0.5.18-dec14.1 enhancements', () => {
   it('supports higherIsBetter auto tone on MetricRing', () => {
@@ -165,5 +168,74 @@ describe('0.5.18-dec14.1 enhancements', () => {
     const tool = enhanceAgyAsk(sessions, asks, true)
     expect(tool.name).toBe('a2ui_ask')
     expect(tool.description).toContain('ApprovalCard')
+  })
+
+  it('preserves valid Callout tone="neutral" and settles enhanceAgyAsk using raw client UI token after normalization', async () => {
+    const neutralUi = [
+      'surface("callout_neutral_ask")',
+      'c = Callout("当前所处阶段", "宽屏阶段", tone="neutral")',
+      'root = Card(Column([c, Button(Text("确认"), variant="primary", action=Event("confirm"))]))',
+    ].join('\n')
+    expect(normalizeAgyExpress(neutralUi)).toBe(neutralUi)
+
+    const aliasedUi = [
+      'surface("aliased_ask")',
+      'a = Accordion([{ title: "详情", content: "内容说明" }])',
+      't = Tabs([{ label: "页1", body: "页1内容" }])',
+      'c = Callout("告警", "需确认", tone="error")',
+      'root = Card(Column([a, t, c, Button(Text("继续"), variant="primary", action=Event("go"))]))',
+    ].join('\n')
+    const normalizedUi = normalizeAgyExpress(aliasedUi)
+    expect(normalizedUi).not.toBe(aliasedUi)
+    const rawToken = computeAskUiToken(aliasedUi)
+    const normToken = computeAskUiToken(normalizedUi)
+    expect(rawToken).not.toBe(normToken)
+
+    const sessions = new SurfaceSessions(createGenerator())
+    const asks = new PendingAskRegistry()
+    const tool = enhanceAgyAsk(sessions, asks, true)
+
+    const exec1 = { callId: 'call_raw_submit', agent: { id: 'sess-ask-norm' } }
+    const pending1 = tool.execute({ ui: aliasedUi, title: '别名提交测试' }, exec1)
+    await Promise.resolve()
+    expect(asks.hasPending('sess-ask-norm', 'call_raw_submit')).toBe(true)
+    expect(
+      asks.settle('sess-ask-norm', {
+        callId: 'call_raw_submit',
+        token: 'wrong_token',
+        action: 'go',
+      }),
+    ).toBe(false)
+    expect(
+      asks.settle('sess-ask-norm', {
+        callId: 'call_raw_submit',
+        token: rawToken,
+        action: 'go',
+        surfaceId: 'aliased_ask',
+      }),
+    ).toBe(true)
+    const res1 = await pending1
+    expect(res1.status).toBe('answered')
+    expect(res1.action).toBe('go')
+
+    const exec2 = { callId: 'call_raw_skip', agent: { id: 'sess-ask-norm' } }
+    const pending2 = tool.execute({ ui: aliasedUi, title: '别名跳过测试' }, exec2)
+    await Promise.resolve()
+    expect(
+      asks.settle('sess-ask-norm', {
+        callId: 'call_raw_skip',
+        token: rawToken,
+        skipped: true,
+      }),
+    ).toBe(true)
+    const res2 = await pending2
+    expect(res2.status).toBe('skipped')
+
+    const streamSnap = new StreamingExpressSession().advance(aliasedUi, true)
+    expect(streamSnap.error).toBeNull()
+    expect(streamSnap.surfaceIds).toEqual(['aliased_ask'])
+    expect(streamSnap.messages.length).toBeGreaterThan(0)
+
+    expect(sessionIdOf({ agent: { id: 'sess-direct-id' } })).toBe('sess-direct-id')
   })
 })

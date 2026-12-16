@@ -168,7 +168,7 @@ interface PendingEntry {
   readonly callId: string
   readonly defaultSurfaceId: string
   readonly allowedSurfaceIds: ReadonlySet<string> | null
-  readonly expectedToken: string | undefined
+  readonly expectedTokens: ReadonlySet<string> | null
   readonly supersededPrior: boolean
   readonly obscuredPointers: ReadonlySet<string>
   readonly obscuredPointersBySurface: ReadonlyMap<string, ReadonlySet<string>> | null
@@ -234,6 +234,7 @@ export class PendingAskRegistry {
     readonly defaultSurfaceId: string
     readonly allowedSurfaceIds?: readonly string[] | undefined
     readonly expectedToken?: string | undefined
+    readonly expectedTokens?: readonly string[] | undefined
     readonly timeoutSeconds: number
     readonly signal?: AbortSignal | undefined
     readonly obscuredPointers?: ReadonlySet<string> | undefined
@@ -246,6 +247,7 @@ export class PendingAskRegistry {
       defaultSurfaceId,
       allowedSurfaceIds,
       expectedToken,
+      expectedTokens,
       timeoutSeconds,
       signal,
       obscuredPointers,
@@ -318,16 +320,25 @@ export class PendingAskRegistry {
 
       signal?.addEventListener('abort', onAbort, { once: true })
 
+      const normalizedTokens = new Set<string>()
+      if (typeof expectedToken === 'string' && expectedToken.trim() !== '') {
+        normalizedTokens.add(expectedToken.trim())
+      }
+      if (expectedTokens !== undefined) {
+        for (const tok of expectedTokens) {
+          if (typeof tok === 'string' && tok.trim() !== '') {
+            normalizedTokens.add(tok.trim())
+          }
+        }
+      }
+
       const entry: PendingEntry = {
         sessionId,
         callId,
         defaultSurfaceId,
         allowedSurfaceIds:
           allowedSurfaceIds && allowedSurfaceIds.length > 0 ? new Set(allowedSurfaceIds) : null,
-        expectedToken:
-          typeof expectedToken === 'string' && expectedToken.trim() !== ''
-            ? expectedToken.trim()
-            : undefined,
+        expectedTokens: normalizedTokens.size > 0 ? normalizedTokens : null,
         supersededPrior,
         obscuredPointers: obscuredPointers ?? new Set<string>(),
         obscuredPointersBySurface:
@@ -370,9 +381,9 @@ export class PendingAskRegistry {
     const trimCap = (val: unknown, max: number): string =>
       typeof val === 'string' ? val.trim().slice(0, max) : ''
     const inputToken = trimCap(input.token, 128)
-    if (target.expectedToken !== undefined) {
+    if (target.expectedTokens !== null) {
       if (inputToken !== '') {
-        if (inputToken !== target.expectedToken) return false
+        if (!target.expectedTokens.has(inputToken)) return false
       } else if (target.supersededPrior) {
         return false
       }
@@ -601,10 +612,15 @@ export function readAskArgs(args: unknown): {
   }
 }
 
+export interface AskToolOptions {
+  readonly normalizeUi?: ((ui: string) => string) | undefined
+}
+
 export function createAskTool(
   sessions: SurfaceSessions,
   asks: PendingAskRegistry,
   disableTimeout = true,
+  options?: AskToolOptions,
 ) {
   return {
     name: ASK_TOOL,
@@ -679,8 +695,8 @@ export function createAskTool(
       }
 
       const sid = sessionIdOf(exec)
-      const { ui, title, timeout } = readAskArgs(args)
-      if (ui === undefined || ui.trim() === '') {
+      const { ui: rawUi, title, timeout } = readAskArgs(args)
+      if (rawUi === undefined || rawUi.trim() === '') {
         const fails = sessions.recordCompileFailure(sid, 'ask')
         if (fails > A2UI_LIMITS.maxRepairsPerTurn) {
           sessions.clearCompileFailures(sid, 'ask')
@@ -691,6 +707,8 @@ export function createAskTool(
         throw new Error('a2ui_ask: `ui` must be a non-empty A2UI Express program.')
       }
 
+      const compiledUi = options?.normalizeUi ? options.normalizeUi(rawUi) : rawUi
+
       const callId =
         typeof exec?.callId === 'string' && exec.callId.trim() !== ''
           ? exec.callId.trim()
@@ -699,7 +717,7 @@ export function createAskTool(
 
       let messages: AgentToRendererMessage[]
       try {
-        messages = sessions.compile(sid, ui)
+        messages = sessions.compile(sid, compiledUi)
       } catch (error) {
         if (error instanceof A2uiError) {
           const fails = sessions.recordCompileFailure(sid, 'ask')
@@ -749,12 +767,18 @@ export function createAskTool(
         obscuredPointers,
         sessionRedaction.components,
       )
+      const rawToken = computeAskUiToken(rawUi)
+      const compiledToken = compiledUi !== rawUi ? computeAskUiToken(compiledUi) : undefined
       const settlement = await asks.wait({
         sessionId: sid,
         callId,
         defaultSurfaceId: surfaceIds[0] ?? 'default',
         allowedSurfaceIds: surfaceIds,
-        expectedToken: computeAskUiToken(ui),
+        expectedToken: rawToken,
+        expectedTokens:
+          compiledToken !== undefined && compiledToken !== rawToken
+            ? [rawToken, compiledToken]
+            : [rawToken],
         timeoutSeconds: disableTimeout ? -1 : timeout,
         signal: exec?.signal,
         obscuredPointers,

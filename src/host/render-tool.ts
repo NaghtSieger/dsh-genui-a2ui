@@ -22,6 +22,7 @@ export interface ToolExec {
   readonly callId?: string
   readonly signal?: AbortSignal
   readonly agent?: {
+    readonly id?: string | number
     readonly options?: { readonly subagentDepth?: number }
     readonly session?: {
       readonly id?: string | number
@@ -153,7 +154,10 @@ function nonEmptyId(raw: unknown): string | undefined {
 
 export function sessionIdOf(exec: ToolExec | undefined): string {
   return (
-    nonEmptyId(exec?.agent?.session?.id) ?? nonEmptyId(exec?.agent?.session?.header?.id) ?? 'global'
+    nonEmptyId(exec?.agent?.session?.id) ??
+    nonEmptyId(exec?.agent?.session?.header?.id) ??
+    nonEmptyId(exec?.agent?.id) ??
+    'global'
   )
 }
 
