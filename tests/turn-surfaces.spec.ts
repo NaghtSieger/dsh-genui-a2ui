@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createLiveChatStore } from '../src/client/shell/live-chat-store.ts'
 import {
   A2UI_SURFACE_NODE_KIND,
   a2uiSurfaceNodeDefinition,
@@ -8,6 +9,7 @@ import {
   isTurnClosedForCall,
   parseAskMeta,
   parseRenderMeta,
+  readBlockTextArg,
   resolveActiveAskCall,
   resolveDockBatch,
   resolveTurnTailBatch,
@@ -675,5 +677,162 @@ describe('turn-surfaces projection', () => {
     expect(isTurnClosedForCall(closedAndInterruptedSnap, 'call_rc_closed:ptc:1')).toBe(true)
     expect(findCallSeq(closedAndInterruptedSnap, 'call_rc_closed:ptc:1')).toBe(62)
     expect(resolveActiveAskCall(closedAndInterruptedSnap)).toBeNull()
+  })
+
+  it('falls back to argsRaw and prefers start over preparing at equal seq', () => {
+    expect(
+      readBlockTextArg(
+        { argsRaw: JSON.stringify({ title: 'Raw Title', ui: 'surface("r")\nroot = Text("ok")' }) },
+        'title',
+      ),
+    ).toBe('Raw Title')
+    expect(
+      readBlockTextArg(
+        { call: { name: 'a2ui_ask', argsRaw: JSON.stringify({ ui: 'surface("c")\nroot = Text("x")' }) } },
+        'ui',
+      ),
+    ).toBe('surface("c")\nroot = Text("x")')
+
+    const snap: ChatTargetSnapshot = {
+      nodes: {
+        values: () => [
+          {
+            kind: 'tool-call',
+            id: 'call_start',
+            anchorSeq: 50,
+            location: { turn: { turn: 2, status: 'open' } },
+            data: {
+              root: {
+                phase: 'start',
+                callId: 'call_start',
+                name: 'a2ui_ask',
+                argsRaw: JSON.stringify({
+                  title: '审批确认',
+                  ui: 'surface("ask_raw")\nroot = ApprovalCard("OK")',
+                }),
+              },
+            },
+          },
+          {
+            kind: 'tool-call',
+            id: 'call_prep',
+            anchorSeq: 50,
+            location: { turn: { turn: 2, status: 'open' } },
+            data: {
+              root: {
+                phase: 'preparing',
+                callId: 'call_prep',
+                name: 'a2ui_ask',
+                args: { text: () => 'partial' },
+              },
+            },
+          },
+        ],
+      },
+    }
+
+    expect(resolveActiveAskCall(snap)).toEqual({
+      callId: 'call_start',
+      phase: 'start',
+      title: '审批确认',
+      ui: 'surface("ask_raw")\nroot = ApprovalCard("OK")',
+    })
+  })
+
+  it('rebinds createLiveChatStore across late materialization and binding swaps', () => {
+    const makeMockStore = (initial: ChatTargetSnapshot | undefined) => {
+      let snap = initial
+      const listeners = new Set<() => void>()
+      return {
+        getSnapshot: () => snap,
+        subscribe: (fn: () => void) => {
+          listeners.add(fn)
+          return () => {
+            listeners.delete(fn)
+          }
+        },
+        push(next: ChatTargetSnapshot | undefined) {
+          snap = next
+          for (const fn of [...listeners]) fn()
+        },
+        listenerCount: () => listeners.size,
+      }
+    }
+
+    const snapA: ChatTargetSnapshot = { nodes: { values: () => [] } }
+    const snapB: ChatTargetSnapshot = { nodes: { values: () => [] } }
+    const snapB2: ChatTargetSnapshot = { nodes: { values: () => [] } }
+    const storeA = makeMockStore(snapA)
+    const storeB = makeMockStore(snapB)
+    let activeBinding: { readonly store: ReturnType<typeof makeMockStore> } | undefined
+    const listListeners = new Set<() => void>()
+    const retainListeners = new Set<() => void>()
+    let idleCalls = 0
+
+    const live = createLiveChatStore(
+      {
+        sessions: {
+          binding: () => activeBinding as never,
+          retainInfo: () => ({
+            subscribe: (fn) => {
+              retainListeners.add(fn)
+              return () => {
+                retainListeners.delete(fn)
+              }
+            },
+          }),
+          list: {
+            subscribe: (fn) => {
+              listListeners.add(fn)
+              return () => {
+                listListeners.delete(fn)
+              }
+            },
+          },
+        },
+        uiConversation: {
+          binding: (b) => ({
+            target: () => (b as { readonly store: ReturnType<typeof makeMockStore> }).store,
+          }),
+        },
+      },
+      'sess-rebind',
+      () => {
+        idleCalls += 1
+      },
+    )
+
+    expect(live.getSnapshot()).toBeUndefined()
+    let notifications = 0
+    const unsub = live.subscribe(() => {
+      notifications += 1
+    })
+    expect(live.getSnapshot()).toBeUndefined()
+
+    activeBinding = { store: storeA }
+    for (const fn of [...retainListeners]) fn()
+    expect(notifications).toBe(1)
+    expect(live.getSnapshot()).toBe(snapA)
+    expect(storeA.listenerCount()).toBe(1)
+
+    activeBinding = { store: storeB }
+    for (const fn of [...listListeners]) fn()
+    expect(notifications).toBe(2)
+    expect(live.getSnapshot()).toBe(snapB)
+    expect(storeA.listenerCount()).toBe(0)
+    expect(storeB.listenerCount()).toBe(1)
+
+    storeA.push({ nodes: { values: () => [] } })
+    expect(notifications).toBe(2)
+
+    storeB.push(snapB2)
+    expect(notifications).toBe(3)
+    expect(live.getSnapshot()).toBe(snapB2)
+
+    unsub()
+    expect(idleCalls).toBe(1)
+    expect(storeB.listenerCount()).toBe(0)
+    expect(listListeners.size).toBe(0)
+    expect(retainListeners.size).toBe(0)
   })
 })

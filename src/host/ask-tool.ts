@@ -716,7 +716,14 @@ export function createAskTool(
       asks.assertCanWait(sid, exec?.signal, callId)
 
       let messages: AgentToRendererMessage[]
+      const preexistingSurfaces = new Set<string>()
+      const createdSurfaces = new Set<string>()
       try {
+        for (const match of compiledUi.matchAll(/\bsurface\s*\(\s*"([^"]+)"/g)) {
+          if (match[1] && sessions.hasSurface(sid, match[1])) {
+            preexistingSurfaces.add(match[1])
+          }
+        }
         messages = sessions.compile(sid, compiledUi)
       } catch (error) {
         if (error instanceof A2uiError) {
@@ -749,6 +756,15 @@ export function createAskTool(
 
       sessions.clearCompileFailures(sid, 'ask')
       const surfaceIds = surfaceIdsOf(messages)
+      for (const m of messages) {
+        const cs = (m as { createSurface?: { surfaceId?: unknown } }).createSurface
+        if (cs && typeof cs.surfaceId === 'string' && !preexistingSurfaces.has(cs.surfaceId)) {
+          createdSurfaces.add(cs.surfaceId)
+        }
+      }
+      const cleanupEphemeralAskSurfaces = () => {
+        for (const id of createdSurfaces) sessions.deleteSurface(sid, id)
+      }
       const sessionRedaction = sessions.getSessionRedactionState(sid, surfaceIds)
       const obscuredPointersBySurface = sessions.getSessionObscuredPointersBySurface(sid)
       const obscuredPointers = collectObscuredPointersFromMessages(
@@ -769,24 +785,31 @@ export function createAskTool(
       )
       const rawToken = computeAskUiToken(rawUi)
       const compiledToken = compiledUi !== rawUi ? computeAskUiToken(compiledUi) : undefined
-      const settlement = await asks.wait({
-        sessionId: sid,
-        callId,
-        defaultSurfaceId: surfaceIds[0] ?? 'default',
-        allowedSurfaceIds: surfaceIds,
-        expectedToken: rawToken,
-        expectedTokens:
-          compiledToken !== undefined && compiledToken !== rawToken
-            ? [rawToken, compiledToken]
-            : [rawToken],
-        timeoutSeconds: disableTimeout ? -1 : timeout,
-        signal: exec?.signal,
-        obscuredPointers,
-        obscuredPointersBySurface,
-        obscuredContextPointers,
-      })
+      let settlement: AskSettlement
+      try {
+        settlement = await asks.wait({
+          sessionId: sid,
+          callId,
+          defaultSurfaceId: surfaceIds[0] ?? 'default',
+          allowedSurfaceIds: surfaceIds,
+          expectedToken: rawToken,
+          expectedTokens:
+            compiledToken !== undefined && compiledToken !== rawToken
+              ? [rawToken, compiledToken]
+              : [rawToken],
+          timeoutSeconds: disableTimeout ? -1 : timeout,
+          signal: exec?.signal,
+          obscuredPointers,
+          obscuredPointersBySurface,
+          obscuredContextPointers,
+        })
+      } catch (waitErr) {
+        cleanupEphemeralAskSurfaces()
+        throw waitErr
+      }
 
       if (settlement.status !== 'answered') {
+        cleanupEphemeralAskSurfaces()
         return {
           status: settlement.status,
           callId,

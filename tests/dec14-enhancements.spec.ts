@@ -238,4 +238,123 @@ describe('0.5.18-dec14.1 enhancements', () => {
 
     expect(sessionIdOf({ agent: { id: 'sess-direct-id' } })).toBe('sess-direct-id')
   })
+
+  it('normalizes Button string child, Button/ChoicePicker/Badge/Result/ApprovalCard aliases without touching string literals', async () => {
+    const raw = [
+      'surface("dec16_norm_all")',
+      '$/pick = ["a"]',
+      'hdr = EntityHeader("Worker", status="ok")',
+      'txt = Text("literal variant=\\"secondary\\" displayStyle=\\"cards\\"")',
+      'b1 = Badge("告警", tone="error")',
+      'p1 = Progress(60, tone="error")',
+      'cp = ChoicePicker("执行模式", variant="single", options=[{ label: "A", value: "a" }], value=$/pick, displayStyle="cards")',
+      'cp2 = ChoicePicker("标签风格", variant="multiple", options=[{ label: "B", value: "b" }], value=$/pick, displayStyle="pills")',
+      'btn1 = Button("批准 Plan，派单执行", variant="secondary", action=Event("approve"))',
+      'btn2 = Button(child="稍后处理", variant="ghost", action=Event("later"))',
+      'card_str = Card("简短提示")',
+      'res = Result(status="danger", title="失败回执")',
+      'ap = ApprovalCard("风险门禁", severity="danger", approveAction=Event("go"), rejectAction=Event("stop"))',
+      'root = Card(Column([hdr, txt, b1, p1, cp, cp2, Row([btn1, btn2]), card_str, res, ap]))',
+    ].join('\n')
+
+    const normalized = normalizeAgyExpress(raw)
+    expect(normalized).toContain('literal variant=\\"secondary\\" displayStyle=\\"cards\\"')
+    expect(normalized).toContain('Button(Text("批准 Plan，派单执行"), variant="default"')
+    expect(normalized).toContain('Button(child=Text("稍后处理"), variant="borderless"')
+    expect(normalized).toContain('Card(Text("简短提示"))')
+    expect(normalized).toContain('variant="mutuallyExclusive"')
+    expect(normalized).toContain('displayStyle="checkbox"')
+    expect(normalized).toContain('variant="multipleSelection"')
+    expect(normalized).toContain('displayStyle="chips"')
+    expect(normalized).toContain('Badge("告警", tone="danger")')
+    expect(normalized).toContain('Progress(60, tone="danger")')
+    expect(normalized).toContain('Result(status="error"')
+    expect(normalized).toContain('EntityHeader("Worker", status="healthy")')
+    expect(normalized).toContain('ApprovalCard("风险门禁", severity="high"')
+
+    const sessions = new SurfaceSessions(createGenerator())
+    const asks = new PendingAskRegistry()
+    const tool = enhanceAgyAsk(sessions, asks, true)
+    const exec = { callId: 'call_dec16_norm', agent: { id: 'sess-dec16-norm' } }
+    const pending = tool.execute({ ui: raw, title: 'Dec16 语法回归' }, exec)
+    await Promise.resolve()
+    expect(asks.hasPending('sess-dec16-norm', 'call_dec16_norm')).toBe(true)
+    expect(
+      asks.settle('sess-dec16-norm', {
+        callId: 'call_dec16_norm',
+        token: computeAskUiToken(raw),
+        action: 'approve',
+        surfaceId: 'dec16_norm_all',
+      }),
+    ).toBe(true)
+    const result = await pending
+    expect(result.status).toBe('answered')
+
+    const streamSnap = new StreamingExpressSession().advance(raw, true)
+    expect(streamSnap.error).toBeNull()
+    expect(streamSnap.surfaceIds).toEqual(['dec16_norm_all'])
+  })
+
+  it('recovers duplicate surfaceId without deleting unrelated surfaces and cleans up aborted/skipped ask surfaces', async () => {
+    const sessions = new SurfaceSessions(createGenerator())
+    const renderTool = migrateAgyRender(sessions)
+    const asks = new PendingAskRegistry()
+    const askTool = enhanceAgyAsk(sessions, asks, true)
+    const sid = 'sess-targeted-cleanup'
+    const exec = { agent: { session: { id: sid } } }
+
+    await renderTool.execute(
+      { placement: 'dock', ui: 'surface("dock_keep")\nroot = Card(Text("常驻看板"))' },
+      exec,
+    )
+    await renderTool.execute({ ui: 'surface("card_dup")\nroot = Card(Text("v1"))' }, exec)
+    expect(sessions.hasSurface(sid, 'dock_keep')).toBe(true)
+    expect(sessions.hasSurface(sid, 'card_dup')).toBe(true)
+
+    const dupRes = await renderTool.execute(
+      { ui: 'surface("card_dup")\nroot = Card(Text("v2"))' },
+      exec,
+    )
+    expect(dupRes.status).toBe('rendered')
+    expect(sessions.hasSurface(sid, 'dock_keep')).toBe(true)
+    expect(sessions.hasSurface(sid, 'card_dup')).toBe(true)
+
+    const ac = new AbortController()
+    const askUi =
+      'surface("ask_abort_s1")\nroot = Card(Button(Text("确认"), variant="primary", action=Event("ok")))'
+    const abortedPending = askTool.execute(
+      { ui: askUi, title: '中止清理测试' },
+      { callId: 'call_abort_1', signal: ac.signal, agent: { id: sid } },
+    )
+    await Promise.resolve()
+    expect(sessions.hasSurface(sid, 'ask_abort_s1')).toBe(true)
+    ac.abort()
+    await expect(abortedPending).rejects.toThrow(/aborted|cancelled/i)
+    expect(sessions.hasSurface(sid, 'ask_abort_s1')).toBe(false)
+    expect(sessions.hasSurface(sid, 'dock_keep')).toBe(true)
+
+    const retryPending = askTool.execute(
+      { ui: askUi, title: '跳过清理测试' },
+      { callId: 'call_skip_1', agent: { id: sid } },
+    )
+    await Promise.resolve()
+    expect(
+      asks.settle(sid, {
+        callId: 'call_skip_1',
+        token: computeAskUiToken(askUi),
+        skipped: true,
+      }),
+    ).toBe(true)
+    const skipRes = await retryPending
+    expect(skipRes.status).toBe('skipped')
+    expect(sessions.hasSurface(sid, 'ask_abort_s1')).toBe(false)
+    expect(sessions.hasSurface(sid, 'dock_keep')).toBe(true)
+
+    expect(() =>
+      sessions.compile(
+        'sess-raw-err',
+        'surface("bad_child")\nroot = Card(Button("raw", action=Event("go")))',
+      ),
+    ).toThrow(/Component `child` fields expect a component node/)
+  })
 })

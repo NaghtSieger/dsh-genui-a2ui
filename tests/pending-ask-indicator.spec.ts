@@ -332,4 +332,32 @@ describe('installPendingAskSync', () => {
     dispose()
     expect([...livePublished.values()]).toEqual([])
   })
+
+  it('clears active pending asks when a session-rewind user/message event is projected', () => {
+    const init = a2uiAskProjectionDefinition.init({}, 1)
+    const withAsk = applyAskProjectionEvent(init, {
+      seq: 10,
+      type: 'tool/call',
+      data: {
+        name: 'a2ui_ask',
+        callId: 'call_rewind_1',
+        arguments: JSON.stringify({ ui: 'surface("r")\nroot = ApprovalCard("Go")' }),
+      },
+    })
+    expect(withAsk.view.active).toHaveLength(1)
+
+    const afterNormalMsg = applyAskProjectionEvent(withAsk, {
+      seq: 11,
+      type: 'user/message',
+      data: { source: { kind: 'user' } },
+    })
+    expect(afterNormalMsg).toBe(withAsk)
+
+    const afterRewind = applyAskProjectionEvent(withAsk, {
+      seq: 12,
+      type: 'user/message',
+      data: { source: { kind: 'session-rewind' } },
+    })
+    expect(afterRewind.view.active).toEqual([])
+  })
 })

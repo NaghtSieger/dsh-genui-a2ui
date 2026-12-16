@@ -143,6 +143,15 @@ export function applyAskProjectionEvent(
         view: EMPTY_VIEW,
       }
     }
+    case 'user/message': {
+      if (state.view.active.length === 0 || data === undefined) return state
+      const source = isRecord(data.source) ? data.source : undefined
+      if (source?.kind !== 'session-rewind') return state
+      return {
+        inheritedEventCount: state.inheritedEventCount,
+        view: EMPTY_VIEW,
+      }
+    }
     default:
       return state
   }

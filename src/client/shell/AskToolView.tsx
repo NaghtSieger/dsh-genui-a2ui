@@ -20,6 +20,7 @@ import {
   buildReplayMessagesForSurfaceCall,
   findCallSeq,
   parseAskMeta,
+  readBlockTextArg,
   resolveActiveAskCall,
 } from './turn-surfaces.ts'
 import { DshAppsIcon, DshButton, DshDisclosureRow } from '../ui/primitives.tsx'
@@ -407,8 +408,8 @@ export const A2uiAskToolView = memo(function A2uiAskToolView({
   const getSnapshot = useCallback(() => chatStore?.getSnapshot(), [chatStore])
   const chatSnapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
-  const argTitle = block.args?.text('title')?.trim() || undefined
-  const argUi = block.args?.text('ui') ?? ''
+  const argTitle = readBlockTextArg(block, 'title')?.trim() || undefined
+  const argUi = readBlockTextArg(block, 'ui') ?? ''
 
   const settledMeta = useMemo(
     () => (phase === 'result' && !block.isError ? parseAskMeta(block.meta) : null),

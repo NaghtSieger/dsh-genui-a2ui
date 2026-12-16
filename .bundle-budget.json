@@ -7,8 +7,8 @@
       "maxGzipBytes": 245000
     },
     "lib/client.js": {
-      "maxRawBytes": 88000,
-      "maxGzipBytes": 24000
+      "maxRawBytes": 91000,
+      "maxGzipBytes": 25500
     },
     "lib/client.runtime.js": {
       "maxRawBytes": 1145000,

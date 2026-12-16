@@ -33,6 +33,11 @@ import type { SurfaceActionCallback } from './runtime/SurfaceView.tsx'
 import { mountPluginCssSheets, unmountPluginCssSheets } from './style-lifecycle.ts'
 import { A2uiTierControl } from './shell/TierControl.tsx'
 import {
+  createLiveChatStore,
+  type LiveChatExternalStore,
+  resolveChatStoreFromHost,
+} from './shell/live-chat-store.ts'
+import {
   installPendingAskSync,
   type SessionListSnapshotLike,
   type UiSessionPendingLike,
@@ -94,6 +99,12 @@ interface SessionBindingLike {
 interface SessionsService {
   binding?(sessionId: string): SessionBindingLike | undefined
   scope?(sessionId: string): { get?(name: string): unknown } | undefined
+  retainInfo?(sessionId: string):
+    | {
+        getSnapshot?(): unknown
+        subscribe?(listener: () => void): () => void
+      }
+    | undefined
   readonly list?: {
     getSnapshot?(): SessionListSnapshotLike | undefined
     subscribe?(listener: () => void): () => void
@@ -116,21 +127,6 @@ interface ClientHostContext {
   slots: SlotsService
   sessions: SessionsService
   uiConversation: UiConversationService
-}
-
-function resolveChatStore(
-  host: ClientHostContext,
-  sessionId: string | undefined,
-): ChatExternalStore | undefined {
-  if (sessionId === undefined || sessionId === '') return undefined
-  if (host.sessions.binding === undefined) return undefined
-  try {
-    const binding = host.sessions.binding(sessionId)
-    if (binding === undefined) return undefined
-    return host.uiConversation.binding(binding).target('chat')
-  } catch {
-    return undefined
-  }
 }
 
 function createActionSender(
@@ -221,6 +217,29 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
 
   const host = ctx as unknown as ClientHostContext
   const { slots, uiConversation } = host
+  const liveChatStores = new Map<string, LiveChatExternalStore>()
+  const getLiveChatStore = (sessionId: string | undefined): ChatExternalStore | undefined => {
+    if (sessionId === undefined || sessionId === '') return undefined
+    const existing = liveChatStores.get(sessionId)
+    if (existing !== undefined) return existing
+    const created = createLiveChatStore(host, sessionId, () => {
+      if (liveChatStores.get(sessionId) === created) {
+        liveChatStores.delete(sessionId)
+      }
+    })
+    liveChatStores.set(sessionId, created)
+    return created
+  }
+
+  ctx.effect(
+    () => () => {
+      for (const store of liveChatStores.values()) {
+        store.dispose()
+      }
+      liveChatStores.clear()
+    },
+    'dsh-genui-a2ui: live chat stores',
+  )
 
   let sidebarRightSvc: SidebarRightService | undefined
   if (typeof (ctx as { inject?: unknown }).inject === 'function') {
@@ -244,7 +263,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
           installPendingAskSync(
             {
               sessions: host.sessions,
-              resolveChatStore: (sessionId) => resolveChatStore(host, sessionId),
+              resolveChatStore: (sessionId) => resolveChatStoreFromHost(host, sessionId),
             },
             publish,
           ),
@@ -303,7 +322,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
             key: RENDER_TOOL,
             inject: (sessionId: string) => ({
               sessionId,
-              chatStore: resolveChatStore(host, sessionId),
+              chatStore: getLiveChatStore(sessionId),
               sendAction: createActionSender(host, sessionId),
               openWorkspaceFile: createFileOpener(host, getSidebarRight, sessionId),
             }),
@@ -316,7 +335,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
             key: ASK_TOOL,
             inject: (sessionId: string) => ({
               sessionId,
-              chatStore: resolveChatStore(host, sessionId),
+              chatStore: getLiveChatStore(sessionId),
             }),
           },
           A2uiAskToolView,
@@ -335,7 +354,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
             order: 20,
             inject: (sessionId: string) => ({
               sessionId,
-              chatStore: resolveChatStore(host, sessionId),
+              chatStore: getLiveChatStore(sessionId),
               sendAction: createActionSender(host, sessionId),
               openWorkspaceFile: createFileOpener(host, getSidebarRight, sessionId),
             }),
@@ -356,7 +375,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
             order: 5,
             inject: (sessionId: string) => ({
               sessionId,
-              chatStore: resolveChatStore(host, sessionId),
+              chatStore: getLiveChatStore(sessionId),
               openWorkspaceFile: createFileOpener(host, getSidebarRight, sessionId),
               submitAskAnswer: (payload: AskAnswerInput) =>
                 executeSessionCommand(
@@ -375,7 +394,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
             order: 15,
             inject: (sessionId: string) => ({
               sessionId,
-              chatStore: resolveChatStore(host, sessionId),
+              chatStore: getLiveChatStore(sessionId),
               sendAction: createActionSender(host, sessionId),
               openWorkspaceFile: createFileOpener(host, getSidebarRight, sessionId),
             }),
@@ -397,7 +416,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
         if (commandName !== TIER_COMMAND) return
         const text = typeof result?.text === 'string' ? result.text.trim() : ''
         if (text === '') return
-        const snapshot = resolveChatStore(host, sessionId)?.getSnapshot()
+        const snapshot = resolveChatStoreFromHost(host, sessionId)?.getSnapshot()
         if (result?.kind === 'success') {
           const parsedEnabled = parseA2uiEnabledFromStatusText(text)
           if (parsedEnabled !== null) {
@@ -424,7 +443,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
             order: 50,
             inject: (sessionId: string) => ({
               sessionId,
-              chatStore: resolveChatStore(host, sessionId),
+              chatStore: getLiveChatStore(sessionId),
               syncHostEnabled: (enabled: boolean) =>
                 executeSessionCommand(
                   host,

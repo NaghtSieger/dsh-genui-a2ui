@@ -865,6 +865,41 @@ function readTextArg(args: unknown, field: string): string | undefined {
   return typeof val === 'string' ? val : undefined
 }
 
+function readTextFromRawArgs(raw: unknown, field: string): string | undefined {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (trimmed === '') return undefined
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (isRecord(parsed) && typeof parsed[field] === 'string') {
+        return parsed[field]
+      }
+    } catch {
+      return undefined
+    }
+    return undefined
+  }
+  if (isRecord(raw) && typeof raw[field] === 'string') {
+    return raw[field]
+  }
+  return undefined
+}
+
+export function readBlockTextArg(block: unknown, field: string): string | undefined {
+  if (!isRecord(block)) return undefined
+  const fromReader = readTextArg(block.args, field)
+  if (fromReader !== undefined) return fromReader
+  if (isRecord(block.args) && typeof block.args[field] === 'string') {
+    return block.args[field]
+  }
+  const fromBlockRaw = readTextFromRawArgs(block.argsRaw, field)
+  if (fromBlockRaw !== undefined) return fromBlockRaw
+  if (isRecord(block.call)) {
+    return readTextFromRawArgs(block.call.argsRaw, field)
+  }
+  return undefined
+}
+
 export function resolveActiveAskCall(
   snapshot: ChatTargetSnapshot | undefined,
 ): ActiveAskCall | null {
@@ -882,15 +917,20 @@ export function resolveActiveAskCall(
         typeof block.callId === 'string' &&
         block.callId !== ''
       ) {
-        if (best.current === null || effectiveSeq >= best.current.seq) {
-          const rawTitle = readTextArg(block.args, 'title')?.trim()
+        const shouldReplace =
+          best.current === null ||
+          effectiveSeq > best.current.seq ||
+          (effectiveSeq === best.current.seq &&
+            (block.phase === 'start' || best.current.ask.phase !== 'start'))
+        if (shouldReplace) {
+          const rawTitle = readBlockTextArg(block, 'title')?.trim()
           best.current = {
             seq: effectiveSeq,
             ask: {
               callId: block.callId,
               phase: block.phase,
               title: rawTitle && rawTitle !== '' ? rawTitle : undefined,
-              ui: readTextArg(block.args, 'ui') ?? '',
+              ui: readBlockTextArg(block, 'ui') ?? '',
             },
           }
         }

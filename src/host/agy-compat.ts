@@ -124,6 +124,11 @@ export function inspectCardQuality(
   return hints.length > 0 ? `\n[a2ui-hint] ${hints.join('; ')}.` : null
 }
 
+function extractDuplicateSurfaceId(message: string): string | null {
+  const m = /Surface\s+["']?([^\s"'.:,;]+)["']?\s+already exists/i.exec(message)
+  return m?.[1] ? m[1] : null
+}
+
 async function runWithDuplicateSurfaceRecovery<T>(
   sessions: SurfaceSessions,
   exec: ToolExec | undefined,
@@ -135,7 +140,11 @@ async function runWithDuplicateSurfaceRecovery<T>(
     const msg = err instanceof Error ? err.message : String(err)
     if (/already exists/i.test(msg)) {
       const sid = sessionIdOf(exec)
-      sessions.resetState(sid)
+      const dupId = extractDuplicateSurfaceId(msg)
+      const removed = dupId !== null && sessions.deleteSurface(sid, dupId)
+      if (!removed) {
+        sessions.resetState(sid)
+      }
       sessions.clearCompileFailures(sid)
       return await run()
     }

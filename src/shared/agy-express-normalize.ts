@@ -303,6 +303,147 @@ function fixEnumArg(
   }
 }
 
+function wrapStrChildArg(src: string, valStart: number, valEnd: number, edits: TextEdit[]): void {
+  const lit = readStrLit(src, valStart, valEnd)
+  if (!lit) return
+  edits.push({
+    start: lit.litStart,
+    end: lit.litEnd,
+    replacement: `Text(${src.slice(lit.litStart, lit.litEnd)})`,
+  })
+}
+
+const STAT_TONE_ALIASES: Readonly<Record<string, string>> = {
+  default: 'neutral',
+  error: 'danger',
+  critical: 'danger',
+  negative: 'danger',
+  ok: 'success',
+  positive: 'success',
+  warn: 'warning',
+  primary: 'info',
+}
+
+const CALLOUT_TONE_ALIASES: Readonly<Record<string, string>> = {
+  default: 'info',
+  tip: 'info',
+  note: 'info',
+  error: 'danger',
+  critical: 'danger',
+  warn: 'warning',
+  caution: 'warning',
+  ok: 'success',
+}
+
+const BADGE_TONE_ALIASES: Readonly<Record<string, string>> = {
+  default: 'neutral',
+  secondary: 'neutral',
+  error: 'danger',
+  critical: 'danger',
+  ok: 'success',
+  warn: 'warning',
+  primary: 'info',
+}
+
+const PROGRESS_TONE_ALIASES: Readonly<Record<string, string>> = {
+  default: 'brand',
+  info: 'brand',
+  primary: 'brand',
+  neutral: 'brand',
+  error: 'danger',
+  critical: 'danger',
+  ok: 'success',
+  warn: 'warning',
+}
+
+const BUTTON_VARIANT_ALIASES: Readonly<Record<string, string>> = {
+  secondary: 'default',
+  outline: 'default',
+  outlined: 'default',
+  normal: 'default',
+  neutral: 'default',
+  cancel: 'default',
+  subtle: 'default',
+  danger: 'default',
+  destructive: 'default',
+  ghost: 'borderless',
+  text: 'borderless',
+  link: 'borderless',
+  plain: 'borderless',
+  flat: 'borderless',
+  tertiary: 'borderless',
+  solid: 'primary',
+  cta: 'primary',
+}
+
+const CHOICE_DISPLAY_STYLE_ALIASES: Readonly<Record<string, string>> = {
+  cards: 'checkbox',
+  card: 'checkbox',
+  radio: 'checkbox',
+  radios: 'checkbox',
+  list: 'checkbox',
+  vertical: 'checkbox',
+  check: 'checkbox',
+  boxes: 'checkbox',
+  pills: 'chips',
+  pill: 'chips',
+  tags: 'chips',
+  tag: 'chips',
+  buttons: 'chips',
+  segmented: 'chips',
+  inline: 'chips',
+  horizontal: 'chips',
+}
+
+const CHOICE_VARIANT_ALIASES: Readonly<Record<string, string>> = {
+  single: 'mutuallyExclusive',
+  singleSelection: 'mutuallyExclusive',
+  radio: 'mutuallyExclusive',
+  exclusive: 'mutuallyExclusive',
+  one: 'mutuallyExclusive',
+  multiple: 'multipleSelection',
+  multi: 'multipleSelection',
+  multiSelection: 'multipleSelection',
+  checkbox: 'multipleSelection',
+  many: 'multipleSelection',
+}
+
+const RESULT_STATUS_ALIASES: Readonly<Record<string, string>> = {
+  ok: 'success',
+  danger: 'error',
+  failed: 'error',
+  fail: 'error',
+  warn: 'warning',
+  neutral: 'info',
+}
+
+const ENTITY_STATUS_ALIASES: Readonly<Record<string, string>> = {
+  ok: 'healthy',
+  active: 'healthy',
+  online: 'healthy',
+  running: 'ongoing',
+  pending: 'ongoing',
+  in_progress: 'ongoing',
+  warn: 'warning',
+  degraded: 'warning',
+  danger: 'error',
+  failed: 'error',
+  critical: 'error',
+  down: 'offline',
+  stopped: 'offline',
+}
+
+const APPROVAL_SEVERITY_ALIASES: Readonly<Record<string, string>> = {
+  info: 'low',
+  normal: 'low',
+  warn: 'medium',
+  warning: 'medium',
+  danger: 'high',
+  error: 'high',
+  severe: 'critical',
+  urgent: 'critical',
+}
+
 function scanExpressEdits(src: string): TextEdit[] {
   const edits: TextEdit[] = []
   let cur = 0
@@ -317,7 +458,20 @@ function scanExpressEdits(src: string): TextEdit[] {
       let end = cur + 1
       while (end < src.length && isIdChar(src[end])) end += 1
       const ident = src.slice(cur, end)
-      if (ident === 'Accordion' || ident === 'Tabs' || ident === 'Stat' || ident === 'Callout') {
+      if (
+        ident === 'Accordion' ||
+        ident === 'Tabs' ||
+        ident === 'Stat' ||
+        ident === 'Callout' ||
+        ident === 'Button' ||
+        ident === 'Card' ||
+        ident === 'ChoicePicker' ||
+        ident === 'Badge' ||
+        ident === 'Progress' ||
+        ident === 'Result' ||
+        ident === 'EntityHeader' ||
+        ident === 'ApprovalCard'
+      ) {
         let lp = end
         while (lp < src.length && (src[lp] === ' ' || src[lp] === '\t')) lp += 1
         if (src[lp] === '(') {
@@ -348,20 +502,48 @@ function scanExpressEdits(src: string): TextEdit[] {
               for (let idx = 0; idx < args.length; idx++) {
                 const arg = args[idx]!
                 const eq = findTopEq(src, arg.start, arg.end)
-                if (eq === -1) continue
-                const key = src.slice(arg.start, eq).trim()
+                const isNamed = eq !== -1
+                const key = isNamed ? src.slice(arg.start, eq).trim() : ''
+                const valStart = isNamed ? eq + 1 : arg.start
+                if (ident === 'Button') {
+                  if ((isNamed && key === 'child') || (!isNamed && idx === 0)) {
+                    wrapStrChildArg(src, valStart, arg.end, edits)
+                  } else if ((isNamed && key === 'variant') || (!isNamed && idx === 1)) {
+                    fixEnumArg(src, valStart, arg.end, BUTTON_VARIANT_ALIASES, edits)
+                  }
+                  continue
+                }
+                if (ident === 'Card') {
+                  if ((isNamed && key === 'child') || (!isNamed && idx === 0)) {
+                    wrapStrChildArg(src, valStart, arg.end, edits)
+                  }
+                  continue
+                }
+                if (ident === 'Badge' && !isNamed && idx === 1) {
+                  fixEnumArg(src, valStart, arg.end, BADGE_TONE_ALIASES, edits)
+                  continue
+                }
+                if (!isNamed) continue
                 if (ident === 'Stat' && key === 'tone') {
-                  fixEnumArg(
-                    src,
-                    eq + 1,
-                    arg.end,
-                    { default: 'neutral', error: 'danger', ok: 'success', warn: 'warning' },
-                    edits,
-                  )
+                  fixEnumArg(src, valStart, arg.end, STAT_TONE_ALIASES, edits)
                 } else if (ident === 'Callout' && key === 'tone') {
-                  fixEnumArg(src, eq + 1, arg.end, { default: 'info', error: 'danger' }, edits)
+                  fixEnumArg(src, valStart, arg.end, CALLOUT_TONE_ALIASES, edits)
                 } else if (ident === 'Stat' && key === 'trend') {
-                  fixEnumArg(src, eq + 1, arg.end, { flat: 'neutral' }, edits)
+                  fixEnumArg(src, valStart, arg.end, { flat: 'neutral' }, edits)
+                } else if (ident === 'Badge' && key === 'tone') {
+                  fixEnumArg(src, valStart, arg.end, BADGE_TONE_ALIASES, edits)
+                } else if (ident === 'Progress' && key === 'tone') {
+                  fixEnumArg(src, valStart, arg.end, PROGRESS_TONE_ALIASES, edits)
+                } else if (ident === 'ChoicePicker' && key === 'displayStyle') {
+                  fixEnumArg(src, valStart, arg.end, CHOICE_DISPLAY_STYLE_ALIASES, edits)
+                } else if (ident === 'ChoicePicker' && key === 'variant') {
+                  fixEnumArg(src, valStart, arg.end, CHOICE_VARIANT_ALIASES, edits)
+                } else if (ident === 'Result' && key === 'status') {
+                  fixEnumArg(src, valStart, arg.end, RESULT_STATUS_ALIASES, edits)
+                } else if (ident === 'EntityHeader' && key === 'status') {
+                  fixEnumArg(src, valStart, arg.end, ENTITY_STATUS_ALIASES, edits)
+                } else if (ident === 'ApprovalCard' && key === 'severity') {
+                  fixEnumArg(src, valStart, arg.end, APPROVAL_SEVERITY_ALIASES, edits)
                 }
               }
             }

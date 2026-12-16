@@ -14,6 +14,7 @@ import {
   type ChatTargetSnapshot,
   findCallSeq,
   parseRenderMeta,
+  readBlockTextArg,
   resolveSupersededSurfaceIdsAfterCall,
 } from './turn-surfaces.ts'
 import { DshAppsIcon, DshDisclosureRow } from '../ui/primitives.tsx'
@@ -86,9 +87,9 @@ export const A2uiToolView = memo(function A2uiToolView({
   const [expanded, setExpanded] = useState(false)
   const [inlineOpen, setInlineOpen] = useState(true)
 
-  const argTitle = block.args?.text('title')?.trim() || undefined
-  const argUi = block.args?.text('ui') ?? ''
-  const argPlacement = normalizePlacement(block.args?.text('placement'))
+  const argTitle = readBlockTextArg(block, 'title')?.trim() || undefined
+  const argUi = readBlockTextArg(block, 'ui') ?? ''
+  const argPlacement = normalizePlacement(readBlockTextArg(block, 'placement'))
 
   const settledMeta = useMemo(
     () => (phase === 'result' && !block.isError ? parseRenderMeta(block.meta) : null),
