@@ -26,7 +26,10 @@ export interface UiSessionPendingLike {
 }
 
 export interface SessionListSnapshotLike {
-  readonly byId?: Record<string, { readonly cwd?: string; readonly running?: boolean }>
+  readonly byId?: Record<
+    string,
+    { readonly cwd?: string; readonly running?: boolean; readonly updatedAt?: number }
+  >
   readonly projectionsBySession?: Record<string, { readonly values?: Record<string, unknown> }>
 }
 

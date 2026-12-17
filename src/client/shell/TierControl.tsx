@@ -15,12 +15,13 @@ import {
 import css from './TierControl.module.css'
 import type { ChatExternalStore } from './ToolView.tsx'
 import { isChatTimelineActive, resolveLatestA2uiCommandState } from './turn-surfaces.ts'
-import { useDarkTheme } from '../theme.ts'
 import { DshAppsIcon, DshToast, DshTooltip, DshWarningIcon } from '../ui/primitives.tsx'
 
 export interface A2uiTierControlProps {
   readonly sessionId?: string | undefined
   readonly chatStore?: ChatExternalStore | undefined
+  readonly syncHostState?: ((sessionId: string | undefined) => void) | undefined
+  readonly pinOtherSessions?: ((excludeSessionId: string | undefined) => void) | undefined
   readonly syncHostEnabled?: ((enabled: boolean) => Promise<boolean>) | undefined
 }
 
@@ -31,6 +32,8 @@ const WARNING_ICON_16 = <DshWarningIcon size={16} />
 export const A2uiTierControl = memo(function A2uiTierControl({
   sessionId,
   chatStore,
+  syncHostState,
+  pinOtherSessions,
   syncHostEnabled,
 }: A2uiTierControlProps) {
   const [busyBySession, setBusyBySession] = useState<Readonly<Record<string, number>>>({})
@@ -46,6 +49,7 @@ export const A2uiTierControl = memo(function A2uiTierControl({
 
   const subscribeChat = useCallback(
     (listener: () => void) => {
+      syncHostState?.(sessionId)
       if (!chatStore) return NOOP_UNSUBSCRIBE
       const syncFromChat = () => {
         const snap = chatStore.getSnapshot()
@@ -60,7 +64,7 @@ export const A2uiTierControl = memo(function A2uiTierControl({
         listener()
       })
     },
-    [chatStore, sessionId],
+    [chatStore, sessionId, syncHostState],
   )
   const getChatSnapshot = useCallback(() => chatStore?.getSnapshot(), [chatStore])
   const chatSnapshot = useSyncExternalStore(subscribeChat, getChatSnapshot, getChatSnapshot)
@@ -74,6 +78,10 @@ export const A2uiTierControl = memo(function A2uiTierControl({
     dismissCommandNotice(sessionId, notice?.seq)
   }, [notice?.seq, sessionId])
 
+  const handleMouseDown = useCallback((event: { preventDefault(): void }) => {
+    event.preventDefault()
+  }, [])
+
   const handleToggle = useCallback(() => {
     const prev = enabled
     const prevDefault = getDefaultA2uiEnabled()
@@ -81,6 +89,7 @@ export const A2uiTierControl = memo(function A2uiTierControl({
     const targetSessionId = sessionId
     const targetKey = targetSessionId ?? '__global__'
     const cmdSeq = latestCommand?.seq
+    pinOtherSessions?.(targetSessionId)
     setA2uiEnabled(targetSessionId, next, cmdSeq, true)
     if (!syncHostEnabled) return
     const reqId = (reqSeqBySessionRef.current.get(targetKey) ?? 0) + 1
@@ -116,19 +125,12 @@ export const A2uiTierControl = memo(function A2uiTierControl({
           return copy
         })
       })
-  }, [enabled, latestCommand?.seq, sessionId, syncHostEnabled])
+  }, [enabled, latestCommand?.seq, pinOtherSessions, sessionId, syncHostEnabled])
 
   const msg = useShellMessages()
-  const dark = useDarkTheme()
   const tooltip = enabled ? msg.toggleOnTooltip : msg.toggleOffTooltip
 
-  const triggerClass = [
-    css.trigger,
-    enabled ? css.triggerOn : css.triggerOff,
-    dark ? 'a2ui-dark' : 'a2ui-light',
-  ]
-    .filter(Boolean)
-    .join(' ')
+  const triggerClass = `${css.trigger} ${enabled ? css.triggerOn : css.triggerOff}`
 
   return (
     <>
@@ -141,6 +143,7 @@ export const A2uiTierControl = memo(function A2uiTierControl({
           disabled={busy}
           data-a2ui-toggle=""
           data-enabled={enabled ? 'true' : 'false'}
+          onMouseDown={handleMouseDown}
           onClick={handleToggle}
         >
           <span className={css.triggerIcon} aria-hidden="true">

@@ -28,6 +28,9 @@ export interface ToolExec {
       readonly id?: string | number
       readonly header?: {
         readonly id?: string | number
+        readonly createdAt?: number
+        readonly parentSession?: string
+        readonly parentSessionId?: string
         readonly origin?: SessionOrigin
         readonly delegationDepth?: number
       }

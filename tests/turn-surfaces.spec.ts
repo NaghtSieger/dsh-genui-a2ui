@@ -688,7 +688,12 @@ describe('turn-surfaces projection', () => {
     ).toBe('Raw Title')
     expect(
       readBlockTextArg(
-        { call: { name: 'a2ui_ask', argsRaw: JSON.stringify({ ui: 'surface("c")\nroot = Text("x")' }) } },
+        {
+          call: {
+            name: 'a2ui_ask',
+            argsRaw: JSON.stringify({ ui: 'surface("c")\nroot = Text("x")' }),
+          },
+        },
         'ui',
       ),
     ).toBe('surface("c")\nroot = Text("x")')

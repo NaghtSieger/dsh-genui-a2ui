@@ -25,12 +25,14 @@ import {
 import {
   getA2uiEnabled,
   getDefaultA2uiEnabled,
+  pinKnownA2uiSessions,
   publishCommandNotice,
   setA2uiEnabled,
   setFallbackDefaultEnabled,
 } from './persistence.ts'
 import type { SurfaceActionCallback } from './runtime/SurfaceView.tsx'
 import { mountPluginCssSheets, unmountPluginCssSheets } from './style-lifecycle.ts'
+import { type ConnectionRpcLike, createHostSwitchSyncClient } from './shell/switch-sync.ts'
 import { A2uiTierControl } from './shell/TierControl.tsx'
 import {
   createLiveChatStore,
@@ -242,7 +244,33 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
   )
 
   let sidebarRightSvc: SidebarRightService | undefined
+  let connectionSvc: ConnectionRpcLike | undefined
+  const pinOtherKnownSessions = (excludeSessionId: string | undefined) => {
+    const byId = host.sessions.list?.getSnapshot?.()?.byId
+    if (!byId) return
+    const recentIds = Object.entries(byId)
+      .sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
+      .map(([id]) => id)
+    pinKnownA2uiSessions(recentIds, excludeSessionId)
+  }
+  const hostSwitchSync = createHostSwitchSyncClient(
+    () => connectionSvc,
+    (snap) => {
+      const snapshot = resolveChatStoreFromHost(host, snap.sessionId)?.getSnapshot()
+      const latestSeq = resolveLatestA2uiCommandState(snapshot)?.seq
+      setA2uiEnabled(snap.sessionId, snap.enabled, latestSeq, false)
+    },
+  )
   if (typeof (ctx as { inject?: unknown }).inject === 'function') {
+    ctx.inject(['connection'], (connCtx) => {
+      connectionSvc = (connCtx as unknown as { connection?: ConnectionRpcLike }).connection
+      connCtx.effect(
+        () => () => {
+          connectionSvc = undefined
+        },
+        'dsh-genui-a2ui: connection ref',
+      )
+    })
     ctx.inject(['sidebarRight'], (srCtx) => {
       sidebarRightSvc = (srCtx as unknown as { sidebarRight?: SidebarRightService }).sidebarRight
       srCtx.effect(
@@ -407,6 +435,12 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
 
   if (typeof (ctx as { on?: unknown }).on === 'function') {
     ctx.on(
+      'connection/reset' as never,
+      (() => {
+        hostSwitchSync.reset()
+      }) as never,
+    )
+    ctx.on(
       'command/executed' as never,
       ((
         sessionId: string,
@@ -424,6 +458,7 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
             const changed =
               parsedEnabled !== getA2uiEnabled(sessionId) ||
               parsedEnabled !== getDefaultA2uiEnabled()
+            if (changed) pinOtherKnownSessions(sessionId)
             setA2uiEnabled(sessionId, parsedEnabled, latestSeq, changed)
           }
         }
@@ -444,12 +479,17 @@ export function apply(ctx: Context, config: ClientConfig = {}): void {
             inject: (sessionId: string) => ({
               sessionId,
               chatStore: getLiveChatStore(sessionId),
+              syncHostState: hostSwitchSync.refresh,
+              pinOtherSessions: pinOtherKnownSessions,
               syncHostEnabled: (enabled: boolean) =>
-                executeSessionCommand(
-                  host,
-                  sessionId,
-                  `/${TIER_COMMAND} ${enabled ? 'on' : 'off'}`,
-                ),
+                hostSwitchSync.set(sessionId, enabled).then((ok) => {
+                  if (ok) return true
+                  return executeSessionCommand(
+                    host,
+                    sessionId,
+                    `/${TIER_COMMAND} ${enabled ? 'on' : 'off'}`,
+                  )
+                }),
             }),
           },
           A2uiTierControl,

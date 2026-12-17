@@ -588,6 +588,51 @@ export function getA2uiEnabled(sessionId: string | undefined): boolean {
   return store.defaultEnabled
 }
 
+function commitEnabledStore(
+  defaultEnabled: boolean,
+  nextOrder: Map<string, boolean>,
+  notify: boolean,
+): boolean {
+  const nextBySession: Record<string, boolean> = {}
+  const sessionOrder: string[] = []
+  for (const [k, v] of nextOrder) {
+    nextBySession[k] = v
+    sessionOrder.push(k)
+  }
+  const next: EnabledStoreShape = { defaultEnabled, bySession: nextBySession, sessionOrder }
+  const serialized = JSON.stringify(next)
+  if (serialized === shared.cachedEnabledRaw) return false
+  shared.cachedEnabledRaw = serialized
+  shared.cachedEnabledOrder = nextOrder
+  shared.cachedEnabledStore = next
+  if (notify) shared.enabledRevision += 1
+  writeStorage(ENABLED_STORAGE_KEY, serialized)
+  if (notify) notifySubscribers(shared.enabledListeners, 'Persistence')
+  return true
+}
+
+export function pinKnownA2uiSessions(
+  sessionIds: Iterable<string>,
+  excludeSessionId?: string,
+): void {
+  const prev = readEnabledStore()
+  const existing = shared.cachedEnabledOrder
+  const nextOrder = new Map<string, boolean>()
+  let budget = Math.max(0, MAX_DRAFT_ENTRIES - existing.size)
+  for (const id of sessionIds) {
+    if (budget <= 0) break
+    if (!id || id === excludeSessionId || isDangerousObjectKey(id)) continue
+    if (existing.has(id) || nextOrder.has(id)) continue
+    nextOrder.set(id, prev.defaultEnabled)
+    budget -= 1
+  }
+  if (nextOrder.size === 0) return
+  for (const [k, v] of existing) {
+    nextOrder.set(k, v)
+  }
+  commitEnabledStore(prev.defaultEnabled, nextOrder, false)
+}
+
 export function setA2uiEnabled(
   sessionId: string | undefined,
   enabled: boolean,
@@ -608,31 +653,15 @@ export function setA2uiEnabled(
   if (sessionId && !isDangerousObjectKey(sessionId)) {
     touchLruMap(nextOrder, sessionId, enabled, MAX_DRAFT_ENTRIES)
   }
-  const nextBySession: Record<string, boolean> = {}
-  const sessionOrder: string[] = []
-  for (const [k, v] of nextOrder) {
-    nextBySession[k] = v
-    sessionOrder.push(k)
+  const committed = commitEnabledStore(
+    updateDefault || !sessionId ? enabled : prev.defaultEnabled,
+    nextOrder,
+    true,
+  )
+  if (!committed && watermarkAdvanced) {
+    shared.enabledRevision += 1
+    notifySubscribers(shared.enabledListeners, 'Persistence')
   }
-  const next: EnabledStoreShape = {
-    defaultEnabled: updateDefault || !sessionId ? enabled : prev.defaultEnabled,
-    bySession: nextBySession,
-    sessionOrder,
-  }
-  const serialized = JSON.stringify(next)
-  if (serialized === shared.cachedEnabledRaw) {
-    if (watermarkAdvanced) {
-      shared.enabledRevision += 1
-      notifySubscribers(shared.enabledListeners, 'Persistence')
-    }
-    return
-  }
-  shared.cachedEnabledRaw = serialized
-  shared.cachedEnabledOrder = nextOrder
-  shared.cachedEnabledStore = next
-  shared.enabledRevision += 1
-  writeStorage(ENABLED_STORAGE_KEY, serialized)
-  notifySubscribers(shared.enabledListeners, 'Persistence')
 }
 
 export function resolveEffectiveA2uiEnabled(

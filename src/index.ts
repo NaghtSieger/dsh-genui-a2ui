@@ -9,12 +9,27 @@ import { PendingAskRegistry } from './host/ask-tool.ts'
 import { createGenerator, RENDER_TOOL, SurfaceSessions } from './host/generator.ts'
 import { DOMAIN_SKILL_META, SKILL_DOMAINS, type SkillDomain } from './host/prompt-compact.ts'
 import { isSubagentCall, sessionIdOf, type ToolExec } from './host/render-tool.ts'
+import {
+  A2UI_TOGGLE_RPC_ENDPOINT,
+  A2UI_TOGGLE_RPC_PATH,
+  readPersistedSwitchState,
+  recordDefaultTransition,
+  resolveDefaultAt,
+  writePersistedSwitchState,
+} from './host/switch-state.ts'
 import { A2UI_LIMITS, ANSWER_COMMAND, TIER_COMMAND } from './shared/catalog-schema.ts'
 import { HOST_MESSAGES, resolveHostLocale } from './shared/i18n.ts'
 import type { AskAnswerInput } from './shared/wire-types.ts'
 
 export type { SkillDomain }
-export { ANSWER_COMMAND, DOMAIN_SKILL_META, SKILL_DOMAINS, TIER_COMMAND }
+export {
+  A2UI_TOGGLE_RPC_ENDPOINT,
+  A2UI_TOGGLE_RPC_PATH,
+  ANSWER_COMMAND,
+  DOMAIN_SKILL_META,
+  SKILL_DOMAINS,
+  TIER_COMMAND,
+}
 
 export const name = 'dsh-genui-a2ui'
 export const inject: string[] = []
@@ -191,6 +206,33 @@ interface CommandsService {
     readonly handler: (invocation: CommandInvocation) => CommandResult | Promise<CommandResult>
   }): () => void
 }
+interface SessionHeaderLike {
+  readonly createdAt?: unknown
+  readonly parentSession?: unknown
+  readonly parentSessionId?: unknown
+}
+interface LiveSessionLike {
+  readonly id?: unknown
+  readonly header?: SessionHeaderLike
+}
+interface LiveAgentLike {
+  readonly id?: unknown
+  readonly session?: LiveSessionLike
+}
+interface HostLookupContext {
+  get?(key: string): unknown
+  emit?(event: string): void
+}
+interface ConnectionFetchService {
+  readonly fetch?: {
+    register?(route: {
+      readonly path: string
+      readonly methods: readonly string[]
+      readonly requestBody: 'buffered'
+      readonly fetch: (request: Request) => Promise<Response>
+    }): () => void
+  }
+}
 
 export const SYSTEM_PROMPT_SECTION_NAME = 'tool:a2ui'
 export const SYSTEM_PROMPT_SECTION_ORDER = 9200
@@ -361,9 +403,150 @@ ${GOLDEN_VALIDATED_FORM_EXAMPLE}
 
 export function apply(ctx: Context, config: Config = {}): void {
   const stateFile = resolveDefaultStateFile(config.stateFile)
-  const initialEnabled = config.defaultEnabled ?? readPersistedEnabled(stateFile) ?? true
+  const seedDefault = config.defaultEnabled ?? true
+  const switchState = readPersistedSwitchState(stateFile, seedDefault)
+  const createdAtCache = new Map<string, number>()
+  const parentSessionCache = new Map<string, string>()
+  const hostLookup = ctx as unknown as HostLookupContext
+
+  const cacheHeaderMeta = (sid: string | undefined, header: SessionHeaderLike | undefined) => {
+    if (!sid || !header) return
+    if (typeof header.createdAt === 'number' && Number.isFinite(header.createdAt)) {
+      createdAtCache.set(sid, header.createdAt)
+    }
+    const parent =
+      typeof header.parentSession === 'string' && header.parentSession.length > 0
+        ? header.parentSession
+        : typeof header.parentSessionId === 'string' && header.parentSessionId.length > 0
+          ? header.parentSessionId
+          : undefined
+    if (parent !== undefined) {
+      parentSessionCache.set(sid, parent)
+    }
+  }
+
+  const getLiveAgents = (): readonly LiveAgentLike[] => {
+    const agents = hostLookup.get?.('agents') as
+      | { list?: () => readonly LiveAgentLike[]; get?: (id: string) => LiveAgentLike | undefined }
+      | undefined
+    try {
+      return agents?.list?.() ?? []
+    } catch {
+      return []
+    }
+  }
+
+  const getLiveAgent = (id: string): LiveAgentLike | undefined => {
+    const agents = hostLookup.get?.('agents') as
+      | { get?: (id: string) => LiveAgentLike | undefined }
+      | undefined
+    try {
+      return agents?.get?.(id)
+    } catch {
+      return undefined
+    }
+  }
+
+  const getLiveSessions = (): readonly LiveSessionLike[] => {
+    const sessionSvc = hostLookup.get?.('sessions') as
+      | {
+          list?: () => readonly LiveSessionLike[]
+          get?: (id: string) => LiveSessionLike | undefined
+        }
+      | undefined
+    try {
+      return sessionSvc?.list?.() ?? []
+    } catch {
+      return []
+    }
+  }
+
+  const getLiveSession = (id: string): LiveSessionLike | undefined => {
+    const sessionSvc = hostLookup.get?.('sessions') as
+      | { get?: (id: string) => LiveSessionLike | undefined }
+      | undefined
+    try {
+      return sessionSvc?.get?.(id)
+    } catch {
+      return undefined
+    }
+  }
+
+  const resolveRootSessionId = (sid: string): string => {
+    let cur = sid
+    const seen = new Set<string>()
+    while (cur !== '' && !seen.has(cur) && seen.size < 8) {
+      seen.add(cur)
+      const liveAgent = getLiveAgent(cur)
+      if (liveAgent?.session?.header) {
+        cacheHeaderMeta(cur, liveAgent.session.header)
+      }
+      const liveSession = getLiveSession(cur)
+      if (liveSession?.header) {
+        cacheHeaderMeta(cur, liveSession.header)
+      }
+      const parent = parentSessionCache.get(cur)
+      if (!parent || parent === cur) break
+      cur = parent
+    }
+    return cur
+  }
+
+  const getKnownCreatedAt = (rootId: string): number | undefined => {
+    const cached = createdAtCache.get(rootId)
+    if (cached !== undefined) return cached
+    const liveAgent = getLiveAgent(rootId)
+    const fromAgent = liveAgent?.session?.header?.createdAt
+    if (typeof fromAgent === 'number' && Number.isFinite(fromAgent)) {
+      createdAtCache.set(rootId, fromAgent)
+      return fromAgent
+    }
+    const liveSession = getLiveSession(rootId)
+    const fromSession = liveSession?.header?.createdAt
+    if (typeof fromSession === 'number' && Number.isFinite(fromSession)) {
+      createdAtCache.set(rootId, fromSession)
+      return fromSession
+    }
+    return undefined
+  }
+
+  const hydrateSessionMetadata = async (sid: string): Promise<void> => {
+    if (!sid) return
+    const persistence = hostLookup.get?.('sessionPersistence') as
+      | { stat?: (id: string) => Promise<{ header?: SessionHeaderLike } | undefined> }
+      | undefined
+    if (!persistence || typeof persistence.stat !== 'function') return
+    let cur = sid
+    const seen = new Set<string>()
+    while (cur !== '' && !seen.has(cur) && seen.size < 8) {
+      seen.add(cur)
+      if (getKnownCreatedAt(cur) === undefined || !parentSessionCache.has(cur)) {
+        try {
+          const snap = await persistence.stat(cur)
+          if (snap?.header) cacheHeaderMeta(cur, snap.header)
+        } catch {
+          break
+        }
+      }
+      const parent = parentSessionCache.get(cur)
+      if (!parent || parent === cur) break
+      cur = parent
+    }
+  }
+
+  const resolveEnabledForSession = (sid: string): boolean => {
+    const rootId = resolveRootSessionId(sid)
+    const entry = switchState.sessions[rootId]
+    if (entry !== undefined) return entry.enabled
+    return resolveDefaultAt(switchState, getKnownCreatedAt(rootId))
+  }
+
   const askTimeoutDisabled = config.askTimeoutDisabled !== false
-  const sessions = new SurfaceSessions(createGenerator(), initialEnabled)
+  const sessions = new SurfaceSessions(
+    createGenerator(),
+    switchState.defaultEnabled,
+    resolveEnabledForSession,
+  )
   const asks = new PendingAskRegistry()
   const fullCompactSkillContent = SKILL_PREAMBLE + sessions.promptSnippet()
   const scopedSkillContents: Record<SkillDomain, string> = {
@@ -373,8 +556,12 @@ export function apply(ctx: Context, config: Config = {}): void {
     forms: sessions.promptSnippet('forms'),
   }
 
-  const isEnabledForStep = ({ agent }: { agent?: ToolExec['agent'] }) =>
-    !isSubagentCall({ agent }) && sessions.isEnabled(sessionIdOf({ agent }))
+  const isEnabledForStep = ({ agent }: { agent?: ToolExec['agent'] }) => {
+    if (agent?.session?.header) {
+      cacheHeaderMeta(sessionIdOf({ agent }), agent.session.header)
+    }
+    return !isSubagentCall({ agent }) && sessions.isEnabled(sessionIdOf({ agent }))
+  }
 
   ctx.inject(['tools'], (toolsCtx) => {
     const tools = (toolsCtx as unknown as { tools: ToolsService }).tools
@@ -457,6 +644,70 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   let syncSkillCatalog: () => void = () => {}
 
+  const buildToggleSnapshot = (sid: string) => {
+    const rootSessionId = resolveRootSessionId(sid)
+    const entry = switchState.sessions[rootSessionId]
+    const enabled = sessions.isEnabled(rootSessionId)
+    return {
+      sessionId: sid,
+      rootSessionId,
+      enabled,
+      explicit: entry !== undefined,
+      defaultEnabled: switchState.defaultEnabled,
+    }
+  }
+
+  const pinLiveSessionsBeforeDefaultChange = (excludeRootId: string, now: number) => {
+    const liveRootIds = new Set<string>()
+    for (const agent of getLiveAgents()) {
+      const rawId =
+        typeof agent.session?.id === 'string' && agent.session.id.length > 0
+          ? agent.session.id
+          : typeof agent.id === 'string' && agent.id.length > 0
+            ? agent.id
+            : ''
+      if (rawId !== '') {
+        cacheHeaderMeta(rawId, agent.session?.header)
+        liveRootIds.add(resolveRootSessionId(rawId))
+      }
+    }
+    for (const sess of getLiveSessions()) {
+      if (typeof sess.id === 'string' && sess.id.length > 0) {
+        cacheHeaderMeta(sess.id, sess.header)
+        liveRootIds.add(resolveRootSessionId(sess.id))
+      }
+    }
+    for (const otherId of liveRootIds) {
+      if (otherId === excludeRootId) continue
+      if (switchState.sessions[otherId] === undefined) {
+        const prevEnabled = sessions.isEnabled(otherId)
+        switchState.sessions[otherId] = { enabled: prevEnabled, updatedAt: now }
+        sessions.setEnabled(otherId, prevEnabled)
+      }
+    }
+  }
+
+  const setSessionSwitchEnabled = (sid: string, next: boolean) => {
+    const rootId = resolveRootSessionId(sid)
+    const now = Date.now()
+    pinLiveSessionsBeforeDefaultChange(rootId, now)
+    switchState.sessions[rootId] = { enabled: next, updatedAt: now }
+    sessions.setEnabled(rootId, next)
+    if (sid !== rootId) sessions.setEnabled(sid, next)
+    recordDefaultTransition(switchState, next, now)
+    sessions.setDefaultEnabled(next)
+    syncSkillCatalog()
+    const logger = (ctx as unknown as { logger?: { warn?: (...a: unknown[]) => void } }).logger
+    writePersistedSwitchState(
+      stateFile,
+      switchState,
+      typeof logger?.warn === 'function' ? (message, err) => logger.warn!(message, err) : undefined,
+    )
+    try {
+      hostLookup.emit?.('system-prompt/change')
+    } catch {}
+  }
+
   ctx.inject(['skills'], (skillCtx) => {
     const skills = (skillCtx as unknown as { skills: SkillsService }).skills
     if (typeof skills.registerProvider === 'function') {
@@ -534,6 +785,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           handler({ agent, rawInput }) {
             const msg = HOST_MESSAGES[resolveHostLocale()]
             const sid = sessionIdOf({ agent })
+            cacheHeaderMeta(sid, agent?.session?.header)
             const arg = rawInput.trim().toLowerCase()
             if (arg === 'status') {
               return {
@@ -551,18 +803,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             } else {
               return { kind: 'error', text: msg.invalidTierArg(arg) }
             }
-            sessions.setEnabled(sid, next)
-            sessions.setDefaultEnabled(next)
-            syncSkillCatalog()
-            const logger = (ctx as unknown as { logger?: { warn?: (...a: unknown[]) => void } })
-              .logger
-            writePersistedEnabled(
-              stateFile,
-              next,
-              typeof logger?.warn === 'function'
-                ? (message, err) => logger.warn!(message, err)
-                : undefined,
-            )
+            setSessionSwitchEnabled(sid, next)
             return {
               kind: 'success',
               text: next ? msg.enabledStatus : msg.disabledStatus,
@@ -614,6 +855,107 @@ export function apply(ctx: Context, config: Config = {}): void {
   })
 
   if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection'], (connCtx) => {
+      const connection = (connCtx as unknown as { connection?: ConnectionFetchService }).connection
+      if (!connection?.fetch?.register) return
+      connCtx.effect(
+        () =>
+          connection.fetch!.register!({
+            path: A2UI_TOGGLE_RPC_PATH,
+            methods: ['POST'],
+            requestBody: 'buffered',
+            async fetch(request: Request): Promise<Response> {
+              let body: unknown
+              try {
+                body = await request.json()
+              } catch {
+                return new Response('Invalid JSON body', { status: 400 })
+              }
+              const rawObj =
+                typeof body === 'object' && body !== null && !Array.isArray(body)
+                  ? (body as Record<string, unknown>)
+                  : null
+              const isEnvelope =
+                rawObj !== null &&
+                rawObj.type === 'client-request' &&
+                typeof rawObj.rpcId === 'string'
+              const payload = isEnvelope ? rawObj.payload : body
+              const reply = (rpcResult: {
+                ok: boolean
+                value?: unknown
+                error?: { code: string; message: string; details: Record<string, unknown> }
+              }) => {
+                if (isEnvelope) {
+                  return Response.json({
+                    type: 'server-response',
+                    rpcId: rawObj.rpcId,
+                    result: rpcResult,
+                  })
+                }
+                return Response.json(rpcResult, { status: rpcResult.ok ? 200 : 400 })
+              }
+              if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+                return reply({
+                  ok: false,
+                  error: { code: 'bad-request', message: 'Payload must be an object', details: {} },
+                })
+              }
+              const req = payload as Record<string, unknown>
+              const action = req.action
+              const sessionId = req.sessionId
+              if (typeof sessionId !== 'string' || sessionId.length === 0) {
+                return reply({
+                  ok: false,
+                  error: { code: 'bad-request', message: 'Missing sessionId', details: {} },
+                })
+              }
+              try {
+                await hydrateSessionMetadata(sessionId)
+                if (action === 'get') {
+                  return reply({ ok: true, value: buildToggleSnapshot(sessionId) })
+                }
+                if (action === 'set') {
+                  if (typeof req.enabled !== 'boolean') {
+                    return reply({
+                      ok: false,
+                      error: {
+                        code: 'bad-request',
+                        message: 'enabled must be a boolean',
+                        details: {},
+                      },
+                    })
+                  }
+                  setSessionSwitchEnabled(sessionId, req.enabled)
+                  return reply({ ok: true, value: buildToggleSnapshot(sessionId) })
+                }
+                if (action === 'toggle') {
+                  const current = sessions.isEnabled(sessionId)
+                  setSessionSwitchEnabled(sessionId, !current)
+                  return reply({ ok: true, value: buildToggleSnapshot(sessionId) })
+                }
+                return reply({
+                  ok: false,
+                  error: {
+                    code: 'bad-request',
+                    message: `Unknown action: ${String(action)}`,
+                    details: {},
+                  },
+                })
+              } catch (err) {
+                return reply({
+                  ok: false,
+                  error: {
+                    code: 'internal',
+                    message: err instanceof Error ? err.message : String(err),
+                    details: {},
+                  },
+                })
+              }
+            },
+          }),
+        'dsh-genui-a2ui: session toggle RPC',
+      )
+    })
     ctx.inject(['sessionProjections'], (projCtx) => {
       const projections = (
         projCtx as unknown as {
@@ -642,6 +984,15 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   ctx.on(
+    'session/created' as never,
+    ((session: LiveSessionLike | null | undefined) => {
+      if (session && typeof session.id === 'string' && session.id.trim() !== '') {
+        cacheHeaderMeta(session.id.trim(), session.header)
+      }
+    }) as never,
+  )
+
+  ctx.on(
     'session/disposed' as never,
     ((session: { id?: unknown; header?: { id?: unknown } } | null | undefined) => {
       const rawId =
@@ -655,6 +1006,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       const sid = String(rawId).trim()
       if (sid === '') return
       sessions.forget(sid)
+      if (stateFile === null) {
+        delete switchState.sessions[resolveRootSessionId(sid)]
+      }
       asks.forgetSession(sid)
       syncSkillCatalog()
     }) as never,

@@ -117,8 +117,8 @@ export interface ShellUiMessages {
 
 export const SHELL_MESSAGES: Record<UiLocale, ShellUiMessages> = {
   zh: {
-    toggleOnTooltip: 'A2UI 生成式界面：已开启（点击关闭）',
-    toggleOffTooltip: 'A2UI 生成式界面：已关闭（点击开启）',
+    toggleOnTooltip: 'A2UI：当前会话已开启（仅影响当前与后续新会话，点击关闭）',
+    toggleOffTooltip: 'A2UI：当前会话已关闭（仅影响当前与后续新会话，点击开启）',
     interrupted: '已中断',
     validationRetry: '校验未通过（重试中）',
     inspectCall: '查看调用详情',
@@ -181,8 +181,8 @@ export const SHELL_MESSAGES: Record<UiLocale, ShellUiMessages> = {
     footnotes: '脚注',
   },
   en: {
-    toggleOnTooltip: 'A2UI Generative UI: On (click to turn off)',
-    toggleOffTooltip: 'A2UI Generative UI: Off (click to turn on)',
+    toggleOnTooltip: 'A2UI: On for this session (session + new default; click to turn off)',
+    toggleOffTooltip: 'A2UI: Off for this session (session + new default; click to turn on)',
     interrupted: 'Interrupted',
     validationRetry: 'Validation failed (retrying)',
     inspectCall: 'View call details',

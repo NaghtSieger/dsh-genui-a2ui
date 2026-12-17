@@ -407,10 +407,16 @@ export class SurfaceSessions {
   private readonly redactionBySession = new Map<string, Map<string, SurfaceRedactionRecord>>()
   private readonly generator: A2uiGenerator
   private defaultEnabled: boolean
+  private readonly resolveFallbackEnabled?: ((sessionId: string) => boolean) | undefined
 
-  constructor(generator: A2uiGenerator = createGenerator(DEFAULT_CATALOGS), initialEnabled = true) {
+  constructor(
+    generator: A2uiGenerator = createGenerator(DEFAULT_CATALOGS),
+    initialEnabled = true,
+    resolveFallbackEnabled?: (sessionId: string) => boolean,
+  ) {
     this.generator = generator
     this.defaultEnabled = initialEnabled
+    this.resolveFallbackEnabled = resolveFallbackEnabled
   }
 
   getDefaultEnabled(): boolean {
@@ -418,7 +424,12 @@ export class SurfaceSessions {
   }
 
   isEnabled(sessionId: string): boolean {
-    return this.enabledBySession.get(sessionId) ?? this.defaultEnabled
+    const explicit = this.enabledBySession.get(sessionId)
+    if (explicit !== undefined) return explicit
+    if (this.resolveFallbackEnabled !== undefined) {
+      return this.resolveFallbackEnabled(sessionId)
+    }
+    return this.defaultEnabled
   }
 
   setEnabled(sessionId: string, enabled: boolean): void {
