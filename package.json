@@ -135,9 +135,9 @@
     }
   },
   "devDependencies": {
-    "@a2ui/agent": "0.2.1",
-    "@a2ui/react": "0.16.1",
-    "@a2ui/web_core": "0.16.1",
+    "@a2ui/agent": "0.4.1",
+    "@a2ui/react": "0.17.3",
+    "@a2ui/web_core": "0.19.1",
     "@biomejs/biome": "^2.6.7",
     "@deepseek-ai/cordis": "^4.1.0",
     "@tanstack/react-table": "^9.3.1",
